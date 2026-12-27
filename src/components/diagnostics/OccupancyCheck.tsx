@@ -47,7 +47,7 @@ export function OccupancyCheck({ sides, unit = 'sleepypod-piezo-processor.servic
   }
 
   const result = answer === 'nobody' && calibrate.isSuccess
-    ? { ok: true, text: 'Taking a fresh empty-bed reading. Occupancy updates within a minute or two.' }
+    ? { ok: true, text: 'Taking a fresh empty-bed reading. Keep the bed empty; occupancy updates in a few minutes.' }
     : answer === 'someone' && restart.data
       ? { ok: restart.data.ok, text: restart.data.ok ? 'Restarted the piezo processor. Vitals should resume within a few minutes.' : restart.data.message }
       : null

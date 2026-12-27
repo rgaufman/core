@@ -143,6 +143,29 @@ class CalibrationStore:
                 (side, sensor_type, now),
             )
 
+    def mark_pending(self, side: str, sensor_type: str, requested_at: int) -> None:
+        """Mark a calibration as requested and waiting for readings."""
+        conn = self._get_conn()
+        with conn:
+            conn.execute(
+                """INSERT INTO calibration_profiles
+                   (side, sensor_type, status, parameters, created_at)
+                   VALUES (?, ?, 'pending', '{}', ?)
+                   ON CONFLICT(side, sensor_type) DO UPDATE SET
+                     status='pending', error_message=NULL,
+                     created_at=excluded.created_at""",
+                (side, sensor_type, requested_at),
+            )
+
+    def pending_since(self, side: str, sensor_type: str) -> Optional[int]:
+        """When a still-pending calibration was requested, or None."""
+        row = self._get_conn().execute(
+            """SELECT created_at FROM calibration_profiles
+               WHERE side=? AND sensor_type=? AND status='pending'""",
+            (side, sensor_type),
+        ).fetchone()
+        return row["created_at"] if row else None
+
     def mark_failed(self, side: str, sensor_type: str, error: str) -> None:
         """Mark a calibration as failed."""
         now = int(time.time())

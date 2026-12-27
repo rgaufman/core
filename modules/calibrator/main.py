@@ -61,6 +61,13 @@ SCHEDULED_SENSOR_TYPES = ("piezo", "temperature")
 # ("No capSense records available"); it must retry as samples accrue rather
 # than persist that one-shot failure until the next process restart.
 CAL_RETRY_INTERVAL_S = 60
+# A manual capacitance recalibration uses only readings taken after it was
+# requested: older ones may show the bed before a fill or with someone in it.
+# It waits for a full calibrator window of them (about 2.5 min of capSense2,
+# 5 min of capSense) and gives up if they have not arrived in time.
+MANUAL_CAP_MIN_SAMPLES = max(CapSense2Calibrator.MIN_WINDOW_SAMPLES,
+                             CapCalibrator.MIN_WINDOW_S)
+MANUAL_CAP_DEADLINE_S = 10 * 60
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -95,7 +102,12 @@ signal.signal(signal.SIGINT, _on_signal)
 # ---------------------------------------------------------------------------
 
 
-def load_recent_records(hours: int = 6, buffer=None) -> dict:
+def records_between(records: dict, since: float, until: float) -> dict:
+    return {rtype: [r for r in items if since <= float(r.get("ts", 0)) <= until]
+            for rtype, items in records.items()}
+
+
+def load_recent_records(hours: int = 6, buffer=None, since=None, until=None) -> dict:
     """Load recent CBOR records for calibration.
 
     On a NATS-only pod (``buffer`` is a live ``NatsRecordBuffer``) there are no
@@ -104,15 +116,19 @@ def load_recent_records(hours: int = 6, buffer=None) -> dict:
     files (sorted newest first), stopping when records are older than the
     cutoff. Does NOT use RawFileFollower (which tails live data and would
     hang/spin on stale files).
+
+    ``since`` and ``until`` (given together) limit the records to that span.
     """
     if buffer is not None:
         snap = buffer.snapshot()
         records = {"capSense": [], "capSense2": [], "piezo-dual": [], "bedTemp": [], "bedTemp2": []}
         for rtype in records:
             records[rtype] = list(snap.get(rtype, []))
-        return records
+        return records if since is None else records_between(records, since, until)
 
     cutoff = time.time() - hours * 3600
+    if since is not None:
+        cutoff = max(cutoff, since)
     records: dict = {"capSense": [], "capSense2": [], "piezo-dual": [], "bedTemp": [], "bedTemp2": []}
 
     # Find all RAW files, newest first
@@ -149,7 +165,7 @@ def load_recent_records(hours: int = 6, buffer=None) -> dict:
         except OSError as e:
             log.warning("Failed to read %s: %s", raw_path.name, e)
 
-    return records
+    return records if since is None else records_between(records, since, until)
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +174,7 @@ def load_recent_records(hours: int = 6, buffer=None) -> dict:
 
 
 def run_calibration(store: CalibrationStore, side: str, sensor_type: str,
-                    triggered_by: str, buffer=None) -> bool:
+                    triggered_by: str, buffer=None, records=None) -> bool:
     """Run calibration for a specific sensor type and side.
 
     ``buffer`` (a live ``NatsRecordBuffer``) selects the NATS record source on
@@ -172,7 +188,8 @@ def run_calibration(store: CalibrationStore, side: str, sensor_type: str,
 
     try:
         if sensor_type == "capacitance":
-            records = load_recent_records(hours=6, buffer=buffer)
+            if records is None:
+                records = load_recent_records(hours=6, buffer=buffer)
             # Record (do not gate on) new-firmware capSense per-side status —
             # the future quiet-window suppression gate needs this evidence.
             for rec in records["capSense"]:
@@ -258,6 +275,62 @@ def run_pending_calibrations(store: CalibrationStore, now: float,
     return compute_pending(store, time.time())
 
 
+def count_capacitance_samples(records: dict, side: str) -> int:
+    """Readings the capacitance calibrator would use for this side."""
+    if records["capSense2"]:
+        return sum(1 for r in records["capSense2"]
+                   if len((r.get(side) or {}).get("values") or []) >= 6)
+    return sum(1 for r in records["capSense"] if r.get(side))
+
+
+def run_waiting_recalibrations(store: CalibrationStore, waiting: dict,
+                               now: float, buffer=None) -> None:
+    """Run each manual capacitance recalibration whose readings have arrived.
+
+    ``waiting`` maps side to request time; finished sides are removed.
+    """
+    for side, requested_at in list(waiting.items()):
+        deadline = requested_at + MANUAL_CAP_DEADLINE_S
+        records = load_recent_records(buffer=buffer, since=requested_at,
+                                      until=deadline)
+        samples = count_capacitance_samples(records, side)
+        if samples >= MANUAL_CAP_MIN_SAMPLES:
+            run_calibration(store, side, "capacitance", "manual",
+                            records=records)
+        elif now < deadline:
+            continue
+        else:
+            error = (f"Not enough readings after the request ({samples} of "
+                     f"{MANUAL_CAP_MIN_SAMPLES}). Recalibrate again with the "
+                     "bed empty.")
+            store.mark_failed(side, "capacitance", error)
+            store.record_run(side, "capacitance", "failed", None, None,
+                             0, 0, samples, 0, "manual", error)
+            log.warning("✗ %s/capacitance calibration failed: %s", side, error)
+        del waiting[side]
+
+
+def handle_trigger(store: CalibrationStore, trigger: dict, waiting: dict,
+                   buffer=None) -> None:
+    """Act on one trigger file. A manual capacitance request only joins
+    ``waiting``; everything else runs straight away."""
+    t_side = trigger.get("side", "all")
+    sides = CAL_SIDES if t_side == "all" else (t_side,)
+    source = "scheduled" if trigger.get("source") == "scheduled" else "manual"
+
+    for side in sides:
+        for sensor_type in trigger_sensor_types(trigger):
+            if sensor_type == "capacitance":
+                requested_at = int(trigger.get("ts") or time.time())
+                waiting[side] = requested_at
+                store.mark_pending(side, sensor_type, requested_at)
+                log.info("Recalibration of %s capacitance requested; keep the "
+                         "bed empty while readings are collected", side)
+            else:
+                run_calibration(store, side, sensor_type, triggered_by=source,
+                                buffer=buffer)
+
+
 def trigger_sensor_types(trigger: dict) -> tuple:
     """Sensor types a trigger file asks for. Triggers the scheduler writes
     (source "scheduled", e.g. pre-prime) never recalibrate capacitance."""
@@ -322,6 +395,10 @@ def main() -> None:
     remaining = run_pending_calibrations(store, now, "startup", buffer=nats_buffer)
     last_retry = time.time()
     daily_last_run = 0.0
+    # Manual capacitance requests still collecting readings, including any a
+    # restart interrupted.
+    waiting = {side: since for side in CAL_SIDES
+               if (since := store.pending_since(side, "capacitance")) is not None}
 
     try:
         while not _shutdown.is_set():
@@ -333,19 +410,13 @@ def main() -> None:
             # Check on-demand trigger
             trigger = watcher.check_trigger()
             if trigger:
-                t_side = trigger.get("side", "all")
-
-                sides = CAL_SIDES if t_side == "all" else (t_side,)
-                types = trigger_sensor_types(trigger)
-
-                source = "scheduled" if trigger.get("source") == "scheduled" else "manual"
-                for s in sides:
-                    for st in types:
-                        run_calibration(store, s, st, triggered_by=source,
-                                        buffer=nats_buffer)
+                handle_trigger(store, trigger, waiting, buffer=nats_buffer)
 
                 watcher.clear_trigger()
                 remaining = compute_pending(store, time.time())
+
+            run_waiting_recalibrations(store, waiting, time.time(),
+                                       buffer=nats_buffer)
 
             # Check daily schedule
             now = time.time()
