@@ -1,0 +1,138 @@
+#!/bin/bash
+# sp-hub-light — stop the blinking blue hub light on a Pod 5 that was never
+# set up with the Eight Sleep app.
+#
+# The hub blinks until its active Wi-Fi profile has the ID the stock setup
+# gives it. This changes only that ID. Wi-Fi drops for a few seconds; if it
+# does not come back, the old profile is restored.
+#
+# Usage:
+#   sudo sp-hub-light          # apply
+#   sudo sp-hub-light status   # read-only
+#   sudo sp-hub-light undo     # put the old profile back
+set -euo pipefail
+
+STOCK_ID="700a7a76-2105-4f46-b1b4-c9f3c791c440"
+STATE_DIR="${SP_HUB_LIGHT_STATE:-/etc/sleepypod/hub-light}"
+PROFILE_DIRS="${SP_HUB_LIGHT_PROFILES:-/etc/NetworkManager/system-connections /persistent/system-connections}"
+STATUS_URL="${SP_HUB_LIGHT_STATUS_URL:-http://127.0.0.1:3000/api/device/status}"
+WAIT_SECONDS="${SP_HUB_LIGHT_WAIT:-60}"
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+# IDs of the active Wi-Fi connections, one per line.
+active_wifi_ids() {
+  nmcli -t -f UUID,TYPE connection show --active | sed -n 's/:802-11-wireless$//p'
+}
+
+# The one file holding profile ID $1. Never prints the contents: they include
+# the Wi-Fi password.
+profile_file() {
+  local dir file found=""
+  for dir in $PROFILE_DIRS; do
+    for file in "$dir"/*; do
+      if [ ! -f "$file" ] || ! grep -qx "uuid=$1" "$file"; then continue; fi
+      # Both directories can be one, through a link or a bind mount.
+      [ -z "$found" ] || [ "$found" -ef "$file" ] || return 1
+      found=$(readlink -f "$file")
+    done
+  done
+  [ -n "$found" ] && printf '%s\n' "$found"
+}
+
+# True once Wi-Fi is up on profile $1 with a default route.
+wifi_is_back() {
+  local i
+  for ((i = 0; i < WAIT_SECONDS; i++)); do
+    if grep -qx "$1" <<< "$(active_wifi_ids)" && [ -n "$(ip route show default)" ]; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# Write over the file in place, so its owner and mode stay as they were.
+restore_profile() {
+  cat "$STATE_DIR/profile" > "$1"
+  nmcli connection reload
+  nmcli connection up uuid "$(cat "$STATE_DIR/old-id")" >/dev/null || systemctl restart NetworkManager
+}
+
+forget_backup() { rm -f "$STATE_DIR/profile" "$STATE_DIR/old-id" "$STATE_DIR/path"; }
+
+# Needs the app: the shell cannot tell pod models apart, and restarting the
+# hub service resets the thermal board, so nobody may be using the bed.
+check_pod() {
+  local status
+  status=$(curl -sf --max-time 10 "$STATUS_URL") || die "sleepypod is not answering, so the pod model is unknown. Nothing was changed."
+  grep -q '"podVersion":"J' <<< "$status" || die "this is only for a Pod 5. Nothing was changed."
+  [ "$(grep -o '"targetLevel":0[,}]' <<< "$status" | wc -l)" -eq 2 ] || die "turn both sides off first; this restarts the hub service. Nothing was changed."
+}
+
+# Run detached, because the SSH session may be on the Wi-Fi this restarts.
+detach() {
+  systemd-run --collect --unit=sp-hub-light "$(readlink -f "$0")" "$1" >/dev/null
+  echo "Wi-Fi restarts now and this session may drop. Reconnect in a minute and run: sudo sp-hub-light status"
+  echo "Details: journalctl -b -u sp-hub-light"
+}
+
+case "${1:-apply}" in
+  -h|--help) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 0 ;;
+  apply|status|undo|_change|_undo) ;;
+  *) die "unknown command '$1' (apply, status or undo)" ;;
+esac
+[ "${SP_HUB_LIGHT_EUID:-$EUID}" -eq 0 ] || die "must be run as root"
+
+case "${1:-apply}" in
+  status)
+    ids=$(active_wifi_ids)
+    if grep -qx "$STOCK_ID" <<< "$ids"; then echo "The active Wi-Fi profile has the stock ID."
+    elif [ -n "$ids" ]; then echo "The active Wi-Fi profile does not have the stock ID."
+    else echo "Wi-Fi is not connected."; fi
+    if [ -f "$STATE_DIR/profile" ]; then echo "The old profile is saved: sudo sp-hub-light undo"; fi
+    ;;
+
+  apply)
+    ids=$(active_wifi_ids)
+    if [ "$ids" = "$STOCK_ID" ]; then echo "Already applied; nothing was changed."; exit 0; fi
+    [ "$(grep -c . <<< "$ids")" -eq 1 ] || die "expected exactly one active Wi-Fi connection. Nothing was changed."
+    check_pod
+    profile_file "$STOCK_ID" >/dev/null && die "another profile already has the stock ID. Nothing was changed."
+    file=$(profile_file "$ids") || die "could not find one file for the active Wi-Fi profile. Nothing was changed."
+    # Holds the Wi-Fi password: readable by root only.
+    mkdir -p "$STATE_DIR"
+    chmod 700 "$STATE_DIR"
+    cp -p "$file" "$STATE_DIR/profile"
+    printf '%s\n' "$ids" > "$STATE_DIR/old-id"
+    printf '%s\n' "$file" > "$STATE_DIR/path"
+    detach _change
+    ;;
+
+  _change)
+    file=$(cat "$STATE_DIR/path")
+    if sed "s/^uuid=.*/uuid=$STOCK_ID/" "$STATE_DIR/profile" > "$file" \
+      && nmcli connection reload \
+      && nmcli connection up uuid "$STOCK_ID" >/dev/null \
+      && wifi_is_back "$STOCK_ID"; then
+      systemctl restart capybara
+      echo "Applied. The blue light should stop within a minute."
+    else
+      echo "Wi-Fi did not come back; restoring the old profile." >&2
+      restore_profile "$file"
+      forget_backup
+      exit 1
+    fi
+    ;;
+
+  undo)
+    [ -f "$STATE_DIR/profile" ] || die "no saved profile. Nothing was changed."
+    check_pod
+    detach _undo
+    ;;
+
+  _undo)
+    restore_profile "$(cat "$STATE_DIR/path")"
+    forget_backup
+    systemctl restart capybara
+    echo "The old profile is back."
+    ;;
+esac

@@ -188,6 +188,7 @@ After installation (installed from `scripts/bin/`):
 - `sp-bundle-logs` - One-shot diagnostic capture (`/tmp/sleepypod-bundle-<ts>.tar.gz`); includes firmware/app journals and their combined timeline plus pod/firmware/build context; `--since TIME --until TIME` captures an incident across retained boots; redacts secrets by default, pass `--no-redact` for raw
 - `sp-update` - Update to latest version from GitHub
 - `sp-neutralize-slot-b` - Make the other boot slot survivable (`apply`, `status`, `undo`): root SSH by key, stock updater and watchdog masked, Eight Sleep names NXDOMAIN, marker for `sp-status`. See "The other boot slot" below.
+- `sp-hub-light` - Stop the blinking blue hub light on a Pod 5 that was never set up with the Eight Sleep app (`apply`, `status`, `undo`), by giving the active Wi-Fi profile the ID the stock setup uses. Turn both sides off first: it restarts Wi-Fi and the hub service. The old profile comes back by itself if Wi-Fi does not. The ID change stopped the light on one Pod 5 when made by hand; not yet checked over a reboot.
 - `sp-uninstall` - Remove sleepypod and all related services
 
 ## Discovery / probe scripts (not installed)
