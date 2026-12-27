@@ -193,6 +193,7 @@ const expectedTables: Record<string, TableSpec> = {
       { name: 'unused_zone_mode', notNull: true, default: 'off' },
       { name: 'default_schedule_end_action', notNull: true, default: 'turn_off' },
       { name: 'timezone', notNull: true, default: 'America/Los_Angeles' },
+      { name: 'timezone_unconfirmed', notNull: true, default: false },
       { name: 'temperature_unit', notNull: true, default: 'F' },
       { name: 'time_format', notNull: true, default: '12h' },
       { name: 'reboot_daily', notNull: true, default: false },

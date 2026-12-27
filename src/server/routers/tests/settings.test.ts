@@ -257,6 +257,18 @@ describe('settings.updateDevice', () => {
     expect(schedulerMock.jm.reloadSchedules).not.toHaveBeenCalled()
   })
 
+  it('ends the new-install time zone offer when a zone is saved, and only then', async () => {
+    const current = { ...baseDevice, timezoneUnconfirmed: true }
+    dbState.txRowsQueue.push([current], [{ ...current, timezone: 'Europe/London', timezoneUnconfirmed: false }])
+    await caller.updateDevice({ timezone: 'Europe/London' })
+    expect(dbState.txSetCalls[0]).toMatchObject({ timezoneUnconfirmed: false })
+
+    dbState.txRowsQueue.push([current], [current])
+    const result = await caller.updateDevice({ temperatureUnit: 'C' })
+    expect(dbState.txSetCalls[1]).not.toHaveProperty('timezoneUnconfirmed')
+    expect(result.timezoneUnconfirmed).toBe(true)
+  })
+
   it('upserts the prime job incrementally for non-timezone scheduling fields', async () => {
     const current = {
       id: 1, timezone: 'UTC', temperatureUnit: 'F', timeFormat: '12h',

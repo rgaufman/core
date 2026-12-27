@@ -99,6 +99,9 @@ describe('database migration module', () => {
     process.argv[1] = '/not-the-migrate-entrypoint.ts'
   })
 
+  const podZone = (timeZone: string) => vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockReturnValue({ timeZone } as Intl.ResolvedDateTimeFormatOptions)
+
   afterEach(() => {
     process.argv[1] = originalArgv1
     vi.restoreAllMocks()
@@ -145,6 +148,7 @@ describe('database migration module', () => {
   it('seeds all default rows atomically when device settings are absent', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const { seedDefaultData } = await importMigrate()
+    podZone('UTC')
 
     await seedDefaultData()
 
@@ -155,6 +159,7 @@ describe('database migration module', () => {
         values: {
           id: 1,
           timezone: 'America/Los_Angeles',
+          timezoneUnconfirmed: true,
           temperatureUnit: 'F',
           timeFormat: '12h',
           rebootDaily: false,
@@ -179,6 +184,22 @@ describe('database migration module', () => {
     ])
     expect(log).toHaveBeenCalledWith('Seeding default device settings...')
     expect(log).toHaveBeenCalledWith('✓ Default data seeded successfully')
+  })
+
+  it.each([
+    ['Europe/London', 'Europe/London', false],
+    ['Australia/Sydney', 'Australia/Sydney', false],
+    ['UTC', 'America/Los_Angeles', true],
+    ['Etc/UTC', 'America/Los_Angeles', true],
+    ['Etc/Unknown', 'America/Los_Angeles', true],
+  ])('seeds a Pod set to %s as %s (unconfirmed: %s)', async (zone, timezone, timezoneUnconfirmed) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { seedDefaultData } = await importMigrate()
+    podZone(zone)
+
+    await seedDefaultData()
+
+    expect(mocks.inserts[0].values).toMatchObject({ timezone, timezoneUnconfirmed })
   })
 
   it('logs and rethrows a seed query failure', async () => {

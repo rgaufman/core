@@ -16,6 +16,7 @@ const deviceSettings: DeviceSettings = {
   unusedZoneMode: 'off',
   defaultScheduleEndAction: 'turn_off',
   timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles',
+  timezoneUnconfirmed: false,
   temperatureUnit: 'F',
   timeFormat: '12h',
   rebootDaily: true,

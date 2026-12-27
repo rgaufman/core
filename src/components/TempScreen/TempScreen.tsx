@@ -7,6 +7,7 @@ import dynamic from 'next/dynamic'
 import { Link2, Power } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button, NoticeStack, PageHeader, Skeleton } from '@/src/components/ds'
+import { TimezoneOffer } from '@/src/components/Settings/TimezoneOffer'
 import { AutopilotStatusChip } from '@/src/components/Autopilot/AutopilotStatusChip'
 import { EnvironmentInfoPanel } from '@/src/components/EnvironmentInfo/EnvironmentInfoPanel'
 import { SideSelector } from '@/src/components/SideSelector/SideSelector'
@@ -227,6 +228,7 @@ export const TempScreen = () => {
       {header}
 
       <NoticeStack notices={notices} />
+      <TimezoneOffer device={settings?.device} />
 
       <Link href="/settings?section=sides" className="mb-3 inline-flex rounded-ctl border border-line-2 px-3 py-2 text-sm text-fg-2 hover:text-fg" aria-label={`Manage sleepers: ${sleeperLabel}`}>
         {sleeperLabel}

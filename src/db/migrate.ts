@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { db, sqlite } from './index'
 import { biometricsDb, closeBiometricsDatabase } from './biometrics'
+import { placeTimezone } from '../lib/timezone'
 
 /**
  * Schedules that predate the schedule library join it once. Migration 0028
@@ -65,6 +66,8 @@ export async function seedDefaultData() {
     if (existingSettings.length === 0) {
       console.log('Seeding default device settings...')
 
+      const podTimezone = placeTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone)
+
       // Wrap all inserts in a transaction for atomicity
       // Note: better-sqlite3 transactions are synchronous — cannot use async/await
       db.transaction((tx) => {
@@ -73,7 +76,8 @@ export async function seedDefaultData() {
         // report consistently, and a power-cutting feature must not default on.
         tx.insert(deviceSettings).values({
           id: 1,
-          timezone: 'America/Los_Angeles',
+          timezone: podTimezone ?? 'America/Los_Angeles',
+          timezoneUnconfirmed: podTimezone === null,
           temperatureUnit: 'F',
           timeFormat: '12h',
           rebootDaily: false,

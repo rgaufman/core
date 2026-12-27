@@ -1,0 +1,1 @@
+ALTER TABLE `device_settings` ADD `timezone_unconfirmed` integer DEFAULT false NOT NULL;

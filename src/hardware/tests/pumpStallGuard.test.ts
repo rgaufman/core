@@ -69,6 +69,7 @@ function resetSchema(): void {
       unused_zone_mode TEXT NOT NULL DEFAULT 'off',
       default_schedule_end_action TEXT NOT NULL DEFAULT 'turn_off',
       timezone TEXT NOT NULL DEFAULT 'America/Los_Angeles',
+      timezone_unconfirmed INTEGER NOT NULL DEFAULT 0,
       temperature_unit TEXT NOT NULL DEFAULT 'F',
       time_format TEXT NOT NULL DEFAULT '12h',
       reboot_daily INTEGER NOT NULL DEFAULT 0,

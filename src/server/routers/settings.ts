@@ -23,6 +23,7 @@ const deviceSettingsSchema = z.object({
   unusedZoneMode: z.enum(['follow', 'off', 'independent']).default('off'),
   defaultScheduleEndAction: z.enum(['turn_off', 'maintain']).default('turn_off'),
   timezone: z.string(),
+  timezoneUnconfirmed: z.boolean().default(false),
   temperatureUnit: temperatureUnitSchema,
   timeFormat: timeFormatSchema,
   rebootDaily: z.boolean(),
@@ -179,6 +180,7 @@ export const settingsRouter = router({
           device: device ?? {
             id: 1,
             timezone: 'America/Los_Angeles',
+            timezoneUnconfirmed: false,
             temperatureUnit: 'F',
             timeFormat: '12h',
             rebootDaily: false,
@@ -264,6 +266,7 @@ export const settingsRouter = router({
       unusedZoneMode: z.enum(['follow', 'off', 'independent']).default('off'),
       defaultScheduleEndAction: z.enum(['turn_off', 'maintain']).default('turn_off'),
       timezone: z.string(),
+      timezoneUnconfirmed: z.boolean().default(false),
       temperatureUnit: temperatureUnitSchema,
       timeFormat: timeFormatSchema,
       rebootDaily: z.boolean(),
@@ -355,7 +358,8 @@ export const settingsRouter = router({
 
           const [result] = tx
             .update(deviceSettings)
-            .set({ ...input, updatedAt: new Date() })
+            // Saving any zone answers the new-install time zone offer.
+            .set({ ...input, ...(input.timezone !== undefined && { timezoneUnconfirmed: false }), updatedAt: new Date() })
             .where(eq(deviceSettings.id, 1))
             .returning()
             .all()

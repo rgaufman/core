@@ -12,6 +12,9 @@ export const deviceSettings = sqliteTable('device_settings', {
   unusedZoneMode: text('unused_zone_mode', { enum: ['follow', 'off', 'independent'] }).notNull().default('off'),
   defaultScheduleEndAction: text('default_schedule_end_action', { enum: ['turn_off', 'maintain'] }).notNull().default('turn_off'),
   timezone: text('timezone').notNull().default('America/Los_Angeles'),
+  // True only on a new install that could not read a zone from the Pod, until
+  // a zone is saved.
+  timezoneUnconfirmed: integer('timezone_unconfirmed', { mode: 'boolean' }).notNull().default(false),
   temperatureUnit: text('temperature_unit', { enum: ['F', 'C'] })
     .notNull()
     .default('F'),

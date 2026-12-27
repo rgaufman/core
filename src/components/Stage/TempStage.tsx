@@ -14,6 +14,7 @@ import { useNightPhases } from '@/src/components/TempScreen/useNightPhases'
 import { useSideTemperature } from '@/src/components/TempScreen/useSideTemperature'
 import { useTempNotices } from '@/src/components/TempScreen/useTempNotices'
 import { NoticeStack } from '@/src/components/ds'
+import { TimezoneOffer } from '@/src/components/Settings/TimezoneOffer'
 import { latestThermalReading, THERMAL_STALE_SECONDS } from '@/src/components/ThermalBed/thermalData'
 import type { Zones } from '@/src/components/ThermalBed/thermalData'
 import { useDeviceStatus } from '@/src/hooks/useDeviceStatus'
@@ -406,6 +407,7 @@ export function TempStage({ onExit }: { onExit: () => void }) {
         </div>
         <div data-testid="stage-alerts" className="pointer-events-auto flex w-full max-w-[560px] flex-col gap-2 rounded-card border p-2 empty:hidden min-[1200px]:mt-8" style={{ ...GLASS, borderColor: STAGE.line }}>
           <NoticeStack notices={notices} />
+          <TimezoneOffer device={settings?.device} />
         </div>
       </div>
 
