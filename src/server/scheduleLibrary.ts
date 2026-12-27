@@ -190,7 +190,7 @@ export function adoptUnmanagedSchedules(tx: Tx): number {
   const notes = tx.select().from(scheduleNotes).all()
   const sideNames = new Map(tx.select().from(sideSettings).all().map(s => [s.side, s.name] as const))
 
-  const groups = new Map<string, { points: Record<string, number>, endAction: 'turn_off' | 'maintain', days: CurveDays, notes: string }>()
+  const groups = new Map<string, { points: Record<string, number>, endAction: 'turn_off' | 'maintain' | 'when_empty', days: CurveDays, notes: string }>()
   for (const side of LIBRARY_SIDES) {
     const sidePower = power.filter(p => p.side === side)
     for (const day of DAYS_OF_WEEK) {

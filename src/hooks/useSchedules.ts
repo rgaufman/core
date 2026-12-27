@@ -22,7 +22,7 @@ export interface PowerSchedule {
   dayOfWeek: DayOfWeek
   onTime: string
   offTime: string
-  endAction: 'turn_off' | 'maintain'
+  endAction: 'turn_off' | 'maintain' | 'when_empty'
   onTemperature: number
   enabled: boolean
   createdAt: Date

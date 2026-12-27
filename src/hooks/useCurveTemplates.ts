@@ -17,7 +17,7 @@ export interface SavedCurve {
   wake: string
   points: Record<string, number>
   notes: string
-  endAction: 'turn_off' | 'maintain'
+  endAction: 'turn_off' | 'maintain' | 'when_empty'
   /** Days it runs on per side while active. */
   days: CurveDays
   active: boolean

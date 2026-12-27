@@ -1,14 +1,25 @@
 import { DAYS_OF_WEEK, type DayOfWeek } from '@/src/lib/scheduleTime'
 
-export type ScheduleEndAction = 'turn_off' | 'maintain'
+export type ScheduleEndAction = 'turn_off' | 'maintain' | 'when_empty'
 export interface SchedulePowerRow {
   dayOfWeek: string
   endAction?: ScheduleEndAction
 }
 
+export const WHEN_EMPTY_HINT = 'Stays on while someone is in bed, then turns off after 30 minutes empty, at most 6 hours after the final set point.'
+
+/** How cards name an end action; turning off at the off time needs no label. */
+export const END_ACTION_LABEL: Record<ScheduleEndAction, string | null> = {
+  turn_off: null,
+  maintain: 'Maintains final temperature',
+  when_empty: 'Turns off when empty',
+}
+
 export function endActionForDay(power: SchedulePowerRow[], day: string): ScheduleEndAction {
   const rows = power.filter(p => p.dayOfWeek === day)
-  return rows.length > 0 && rows.every(p => p.endAction === 'maintain') ? 'maintain' : 'turn_off'
+  const every = (action: ScheduleEndAction) => rows.length > 0 && rows.every(p => p.endAction === action)
+  if (every('maintain')) return 'maintain'
+  return every('when_empty') ? 'when_empty' : 'turn_off'
 }
 
 export interface SetPoint {

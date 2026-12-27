@@ -236,7 +236,7 @@ export function templateBatch(
   template: ScheduleTempRow[],
   phases: NightPhases,
   targets: Partial<Record<NightPhaseKey, number>>,
-  endAction: 'turn_off' | 'maintain' = 'turn_off',
+  endAction: 'turn_off' | 'maintain' | 'when_empty' = 'turn_off',
 ) {
   const temps = new Map(template.map(r => [r.id, r.temperature]))
   for (const phase of ['night', 'dawn'] as const) {

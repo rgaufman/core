@@ -20,7 +20,7 @@ import { getSharedHardwareClient } from '@/src/hardware/dacMonitor.instance'
 import { encode as cborEncode } from 'cbor-x'
 import { HardwareCommand } from '@/src/hardware/types'
 import { broadcastMutationStatus } from '@/src/streaming/broadcastMutationStatus'
-import { cancelAutoOffTimer } from '@/src/services/autoOffWatcher'
+import { bedPresence, cancelAutoOffTimer } from '@/src/services/autoOffWatcher'
 import { markSideMutated } from '@/src/hardware/deviceStateSync'
 import { getActiveAlarmConfig, markAlarmStarted, type AlarmConfig } from '@/src/hardware/alarmState'
 import { ringLinked } from '@/src/hardware/linkedAlarm'
@@ -617,14 +617,19 @@ export class JobManager {
     await this.forDrivenSides(sched.side, `power-off-${sched.id}`, side => withSideLock(side, async () => {
       if (!(await this.drivenSides(sched.side)).includes(side)) return
       if (generation && generation[side] !== this.powerOnGeneration[side]) return
-      await this.powerOffForScheduleLocked(side)
+      await this.powerOffForScheduleLocked(side, sched)
     }))
   }
 
   /** Respect a run-once override before a recurring or mirrored shutdown. */
-  private async powerOffForScheduleLocked(side: 'left' | 'right'): Promise<void> {
+  private async powerOffForScheduleLocked(side: 'left' | 'right', sched?: typeof powerSchedules.$inferSelect): Promise<void> {
     if (await this.hasActiveRunOnceSession(side)) {
       console.log(`Skipping recurring power-off job — run-once session active for ${side}`)
+      return
+    }
+    // The auto-off watcher turns this side off once the bed empties, or at the cap.
+    if (sched?.endAction === 'when_empty' && bedPresence(await this.drivenSides(sched.side)) === 'occupied') {
+      console.log(`[jobManager] power-off-${sched.id} left ${side} on: someone is in bed`)
       return
     }
     await this.powerOffLocked(side)

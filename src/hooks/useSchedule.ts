@@ -23,7 +23,7 @@ export interface PowerSchedule {
   dayOfWeek: DayOfWeek
   onTime: string
   offTime: string
-  endAction?: 'turn_off' | 'maintain'
+  endAction?: 'turn_off' | 'maintain' | 'when_empty'
   onTemperature: number
   enabled: boolean
 }
@@ -181,7 +181,7 @@ export function useSchedule() {
     setConfirmMessage(null)
 
     const powerUpdates: Array<{ id: number, enabled: boolean }> = []
-    const powerCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, onTime: string, offTime: string, endAction?: 'turn_off' | 'maintain', onTemperature: number, enabled: boolean }> = []
+    const powerCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, onTime: string, offTime: string, endAction?: 'turn_off' | 'maintain' | 'when_empty', onTemperature: number, enabled: boolean }> = []
 
     for (const day of selectedDays) {
       const dayPowerSchedules = allData.power.filter(
@@ -235,7 +235,7 @@ export function useSchedule() {
     const tempUpdates: Array<{ id: number, enabled: boolean }> = []
     const powerUpdates: Array<{ id: number, enabled: boolean }> = []
     const alarmUpdates: Array<{ id: number, enabled: boolean }> = []
-    const powerCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, onTime: string, offTime: string, endAction?: 'turn_off' | 'maintain', onTemperature: number, enabled: boolean }> = []
+    const powerCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, onTime: string, offTime: string, endAction?: 'turn_off' | 'maintain' | 'when_empty', onTemperature: number, enabled: boolean }> = []
 
     for (const day of selectedDays) {
       // Temperature schedules
@@ -348,7 +348,7 @@ export function useSchedule() {
         const powerDeletes: number[] = []
         const alarmDeletes: number[] = []
         const tempCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, time: string, temperature: number, enabled: boolean }> = []
-        const powerCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, onTime: string, offTime: string, endAction?: 'turn_off' | 'maintain', onTemperature: number, enabled: boolean }> = []
+        const powerCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, onTime: string, offTime: string, endAction?: 'turn_off' | 'maintain' | 'when_empty', onTemperature: number, enabled: boolean }> = []
         const alarmCreates: Array<{ side: Side, dayOfWeek: DayOfWeek, time: string, vibrationIntensity: number, vibrationPattern: 'double' | 'rise', duration: number, alarmTemperature: number, wakeWindow: number, snoozeDuration: number, snoozeTaper: number, enabled: boolean }> = []
 
         const sourceTemp = daySchedule.temperature || []

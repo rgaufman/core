@@ -34,7 +34,7 @@ import { curveSlug, formatDayRange, parseCurveSlug, sameDays } from './scheduleF
 
 interface EditingCurve {
   days: DayOfWeek[]
-  endAction?: 'turn_off' | 'maintain'
+  endAction?: 'turn_off' | 'maintain' | 'when_empty'
   setPoints: Array<{ time: string, temperature: number }>
   notes?: string
   /** Set when editing a curve in the library. */

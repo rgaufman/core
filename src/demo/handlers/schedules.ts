@@ -96,7 +96,7 @@ const stamp = () => {
 /** Write a library curve's rows on one side, as src/server/scheduleLibrary.ts does on the pod. */
 export function writeDemoCurveRows(side: Side, targetDays: DayOfWeek[], clearDays: DayOfWeek[], curve: {
   points: Record<string, number>
-  endAction: 'turn_off' | 'maintain'
+  endAction: 'turn_off' | 'maintain' | 'when_empty'
   notes: string
 }) {
   const plan = planCurveSave({

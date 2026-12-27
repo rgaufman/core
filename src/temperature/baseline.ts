@@ -1,3 +1,4 @@
+import type { ScheduleEndAction } from '@/src/lib/scheduleGrouping'
 import { DAYS_OF_WEEK, type DayOfWeek } from '@/src/lib/scheduleTime'
 import { weeklyWindow, weeklyZone, type WeeklyZone } from '@/src/scheduler/occurrences'
 import { timeToDate } from '@/src/scheduler/timeUtils'
@@ -51,7 +52,37 @@ export interface PowerWindowRow {
   dayOfWeek: DayOfWeek
   onTime: string
   offTime: string
-  endAction: 'turn_off' | 'maintain'
+  endAction: ScheduleEndAction
+  /** Unix seconds of the row's last change. */
+  updatedAt: number
+}
+
+/** A `when_empty` side is off this long after its off time, whatever the sensor says. */
+export const WHEN_EMPTY_CAP_MS = 6 * 60 * 60_000
+/** Time past the cap in which a late or failed shutdown is still retried. */
+const WHEN_EMPTY_RETRY_MS = 60 * 60_000
+
+function weeklyRowWindow(timezone: string, now: number) {
+  const zone = weeklyZone(now, timezone)
+  return (dayOfWeek: DayOfWeek, time: string) => {
+    const [hour, minute] = time.split(':').map(Number)
+    return weeklyWindow(zone, DAYS_OF_WEEK.indexOf(dayOfWeek), hour, minute, now)
+  }
+}
+
+/**
+ * The off time of the `when_empty` row that still governs a side, or null.
+ * Worked out from the enabled rows and the clock alone, so a restart changes
+ * nothing. A later on time, or a change to the row after its off time, ends it.
+ */
+export function whenEmptyOffAt(rows: PowerWindowRow[], timezone: string, now: number): number | null {
+  const window = weeklyRowWindow(timezone, now)
+  const offs = rows.filter(row => row.endAction === 'when_empty')
+    .map(row => ({ at: window(row.dayOfWeek, row.offTime).startsAt, updatedAt: row.updatedAt * 1_000 }))
+    .filter(off => off.updatedAt <= off.at && now - off.at < WHEN_EMPTY_CAP_MS + WHEN_EMPTY_RETRY_MS)
+  if (!offs.length) return null
+  const offAt = Math.max(...offs.map(off => off.at))
+  return rows.some(row => window(row.dayOfWeek, row.onTime).startsAt > offAt) ? null : offAt
 }
 
 /**
@@ -59,19 +90,24 @@ export interface PowerWindowRow {
  * on and off jobs fire on the row's own weekday, so an overnight session ends
  * at the next off time of any row. A power-off over a day away belongs to
  * another night: treat it as no end, and leave the firmware's limit alone.
+ * A `when_empty` night can run until its cap, after the off time.
  */
 export function scheduledSessionEnd(rows: PowerWindowRow[], timezone: string, now: number): number | null {
-  const zone = weeklyZone(now, timezone)
-  const window = (dayOfWeek: DayOfWeek, time: string) => {
-    const [hour, minute] = time.split(':').map(Number)
-    return weeklyWindow(zone, DAYS_OF_WEEK.indexOf(dayOfWeek), hour, minute, now)
-  }
-  const offs = rows.filter(row => row.endAction === 'turn_off').map(row => window(row.dayOfWeek, row.offTime))
+  const window = weeklyRowWindow(timezone, now)
+  const graceMs: Record<ScheduleEndAction, number | null> = { turn_off: 0, maintain: null, when_empty: WHEN_EMPTY_CAP_MS }
+  const offs = rows.flatMap((row) => {
+    const grace = graceMs[row.endAction]
+    return grace === null ? [] : [{ ...window(row.dayOfWeek, row.offTime), grace }]
+  })
   if (!offs.length) return null
   const lastOn = Math.max(...rows.map(row => window(row.dayOfWeek, row.onTime).startsAt))
   const lastOff = Math.max(...offs.map(off => off.startsAt))
-  const nextOff = Math.min(...offs.map(off => off.expiresAt))
-  return lastOn > lastOff && nextOff - now <= 24 * 60 * 60_000 ? nextOff : null
+  if (lastOn <= lastOff) {
+    const offAt = whenEmptyOffAt(rows, timezone, now)
+    return offAt !== null && now < offAt + WHEN_EMPTY_CAP_MS ? offAt + WHEN_EMPTY_CAP_MS : null
+  }
+  const next = offs.reduce((a, b) => b.expiresAt + b.grace < a.expiresAt + a.grace ? b : a)
+  return next.expiresAt - now <= 24 * 60 * 60_000 ? next.expiresAt + next.grace : null
 }
 
 /** Minutes before an alarm its temperature takes over, so the bed is there by wake time. */

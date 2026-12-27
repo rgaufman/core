@@ -325,7 +325,7 @@ it more days, moves shared days to it from the other active curves, and a curve 
 The temperature and power rows the scheduler reads are written from the library by
 `src/server/scheduleLibrary.ts` through `planCurveSave` (`src/lib/sleepCurve/savePlan.ts`): each claimed day's
 temperature and power rows are replaced, alarms are kept, flat-hold set points are dropped, and the power window
-runs from the first to the last set point (`endAction: "maintain"` holds the last temperature). Editing a
+runs from the first to the last set point (`endAction: "maintain"` holds the last temperature; `"when_empty"` stays on while someone is in bed, then turns off after 30 minutes empty, at most 6 hours later). Editing a
 temperature or power row one at a time (`manage_schedule`, `schedules.batchUpdate`) releases that day from its
 curve, since the rows no longer match it; changing only `enabled` does not.
 

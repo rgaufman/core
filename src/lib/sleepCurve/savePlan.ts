@@ -11,7 +11,7 @@ type Side = 'left' | 'right'
 
 /** Longest curve note, shared by day notes and saved curves so either can be applied as the other. */
 export const CURVE_NOTES_MAX = 1000
-export type CurveEndAction = 'turn_off' | 'maintain'
+export type CurveEndAction = 'turn_off' | 'maintain' | 'when_empty'
 
 interface ExistingRow {
   id: number

@@ -1,5 +1,6 @@
 'use client'
 
+import { WHEN_EMPTY_HINT } from '@/src/lib/scheduleGrouping'
 import { useEffect, useRef, useState } from 'react'
 import { Play, RotateCcw, Wifi } from 'lucide-react'
 import { trpc } from '@/src/utils/trpc'
@@ -7,7 +8,7 @@ import { Button, Card, CardHeader, InlineError, SegmentedControl, SelectValue, S
 import { NumberField, SaveToast, SectionColumns, TimeField } from './SettingsLayout'
 
 interface DeviceSettings {
-  defaultScheduleEndAction?: 'turn_off' | 'maintain'
+  defaultScheduleEndAction?: 'turn_off' | 'maintain' | 'when_empty'
   timezone: string
   temperatureUnit: string
   timeFormat: string
@@ -142,7 +143,7 @@ export function DeviceSettingsForm({ device }: { device: DeviceSettings }) {
   const isPending = mutation.isPending
 
   function save(updates: Partial<{
-    defaultScheduleEndAction: 'turn_off' | 'maintain'
+    defaultScheduleEndAction: 'turn_off' | 'maintain' | 'when_empty'
     timezone: string
     temperatureUnit: 'F' | 'C'
     timeFormat: '12h' | '24h'
@@ -351,12 +352,17 @@ export function DeviceSettingsForm({ device }: { device: DeviceSettings }) {
 
       <Card>
         <CardHeader title="Power" />
-        <SettingRow label="After schedule ends" sub="Default for new curves. Existing schedules keep their own setting.">
+        <SettingRow
+          label="After schedule ends"
+          sub={device.defaultScheduleEndAction === 'when_empty'
+            ? `Default for new curves. ${WHEN_EMPTY_HINT}`
+            : 'Default for new curves. Existing schedules keep their own setting.'}
+        >
           <SelectValue
             label="Default after schedule ends"
             value={device.defaultScheduleEndAction ?? 'turn_off'}
-            options={[{ value: 'turn_off', label: 'Turn off' }, { value: 'maintain', label: 'Maintain final temperature' }]}
-            onChange={value => save({ defaultScheduleEndAction: value as 'turn_off' | 'maintain' })}
+            options={[{ value: 'turn_off', label: 'Turn off' }, { value: 'maintain', label: 'Maintain final temperature' }, { value: 'when_empty', label: 'Turn off when empty' }]}
+            onChange={value => save({ defaultScheduleEndAction: value as 'turn_off' | 'maintain' | 'when_empty' })}
             disabled={isPending}
           />
         </SettingRow>

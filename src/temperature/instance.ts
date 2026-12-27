@@ -10,7 +10,7 @@ import { withSideLock } from '@/src/hardware/sideLock'
 import { fahrenheitToLevel, MAX_TEMP, MIN_TEMP, type Side } from '@/src/hardware/types'
 import { activeSleeperSides, scheduleSourceSide, type BedConfiguration } from '@/src/lib/singleSleeper'
 import { broadcastMutationStatus } from '@/src/streaming/broadcastMutationStatus'
-import { alarmTemperatureTargets, recurringTarget, scheduledSessionEnd, sessionTarget, type AlarmOccurrenceCache, type PowerWindowRow, type RecurringOccurrenceCache, type WeeklyTarget } from './baseline'
+import { alarmTemperatureTargets, recurringTarget, scheduledSessionEnd, sessionTarget, whenEmptyOffAt, type AlarmOccurrenceCache, type PowerWindowRow, type RecurringOccurrenceCache, type WeeklyTarget } from './baseline'
 import { TemperatureController, type TemperatureRequest } from './controller'
 
 const invalidSessions: Record<Side, Map<number, string>> = { left: new Map(), right: new Map() }
@@ -62,8 +62,20 @@ function readScheduleOwner(side: Side) {
 function readScheduledOffAt(side: Side, now: number): number | null {
   const { timezone, source } = readScheduleOwner(side)
   if (!source) return null
-  const rows = statement('select day_of_week as dayOfWeek, on_time as onTime, off_time as offTime, end_action as endAction from power_schedules where side = ? and enabled = 1').all(source) as PowerWindowRow[]
-  return scheduledSessionEnd(rows, timezone, now)
+  return scheduledSessionEnd(readPowerWindows(source), timezone, now)
+}
+
+function readPowerWindows(source: Side): PowerWindowRow[] {
+  return statement('select day_of_week as dayOfWeek, on_time as onTime, off_time as offTime, end_action as endAction, updated_at as updatedAt from power_schedules where side = ? and enabled = 1').all(source) as PowerWindowRow[]
+}
+
+/** The `when_empty` window `side` is in, with every side sharing that schedule's bed. */
+export function readWhenEmptyWindow(side: Side, now: number): { offAt: number, sides: Side[] } | null {
+  const { timezone, modes, source } = readScheduleOwner(side)
+  if (!source) return null
+  const offAt = whenEmptyOffAt(readPowerWindows(source), timezone, now)
+  if (offAt === null) return null
+  return { offAt, sides: (['left', 'right'] as const).filter(s => scheduleSourceSide(s, modes) === source) }
 }
 
 function readBaseline(side: Side, now: number): TemperatureRequest[] {

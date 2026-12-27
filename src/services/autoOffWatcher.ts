@@ -22,7 +22,8 @@
 import { eq, and } from 'drizzle-orm'
 import { db } from '@/src/db'
 import { deviceSettings, sideSettings, deviceState, runOnceSessions } from '@/src/db/schema'
-import { getTemperatureController } from '@/src/temperature/instance'
+import { getTemperatureController, readWhenEmptyWindow } from '@/src/temperature/instance'
+import { WHEN_EMPTY_CAP_MS } from '@/src/temperature/baseline'
 import { getOccupancy } from '@/src/lib/occupancy'
 
 // ---------------------------------------------------------------------------
@@ -44,6 +45,11 @@ type Side = (typeof SIDES)[number]
  */
 const emptySince: Record<Side, number | null> = { left: null, right: null }
 
+/** How long a `when_empty` side must stay empty after its off time. */
+const WHEN_EMPTY_MINUTES = 30
+/** Unix-ms of the first empty reading inside a `when_empty` window. */
+const emptyAfterOff: Record<Side, number | null> = { left: null, right: null }
+
 let pollHandle: ReturnType<typeof setInterval> | null = null
 
 /** Track in-flight powerOffSide() calls so shutdown can await them. */
@@ -56,8 +62,8 @@ const pendingPowerOffs = new Set<Promise<void>>()
  */
 const powerOffInFlight = new Set<Side>()
 
-/** 'timeout' = per-side presence countdown; 'cap' = global wall-clock cap. */
-type PowerOffReason = 'timeout' | 'cap'
+/** 'timeout' = per-side presence countdown; 'cap' = global wall-clock cap; 'schedule' = `when_empty`. */
+type PowerOffReason = 'timeout' | 'cap' | 'schedule'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -192,6 +198,33 @@ function presenceState(side: Side): 'occupied' | 'empty' | 'unsensable' {
   }
 }
 
+/** One bed shared by `sides`: occupied if any is, empty only if all reliably are. */
+export function bedPresence(sides: readonly Side[]): 'occupied' | 'empty' | 'unsensable' {
+  const states = sides.map(presenceState)
+  if (states.includes('occupied')) return 'occupied'
+  return states.includes('unsensable') ? 'unsensable' : 'empty'
+}
+
+/**
+ * The `when_empty` window applying to a side's current session. A side switched
+ * on after the off time was switched on deliberately, and is left alone.
+ */
+function whenEmptyWindow(side: Side): ReturnType<typeof readWhenEmptyWindow> {
+  const window = readWhenEmptyWindow(side, Date.now())
+  if (!window) return null
+  const poweredOnAtMs = getPoweredOnAtMs(side)
+  return poweredOnAtMs != null && poweredOnAtMs <= window.offAt ? window : null
+}
+
+/** Whether a `when_empty` side is now due off: at the cap, or empty long enough. */
+function isWhenEmptyDue(side: Side): boolean {
+  const window = whenEmptyWindow(side)
+  if (!window) return false
+  if (Date.now() - window.offAt >= WHEN_EMPTY_CAP_MS) return true
+  const since = emptyAfterOff[side]
+  return since != null && bedPresence(window.sides) === 'empty' && Date.now() - since >= WHEN_EMPTY_MINUTES * 60_000
+}
+
 /** Whether the side has been powered longer than the global wall-clock cap. */
 function isGlobalCapExceeded(side: Side, globalMaxOnHours: number | null): boolean {
   if (globalMaxOnHours == null || globalMaxOnHours <= 0) return false
@@ -222,6 +255,7 @@ function isStillEligible(side: Side, reason: PowerOffReason): boolean {
   const cfg = getAutoOffConfig()[side]
   if (cfg.alwaysOn) return false
   if (reason === 'cap') return isGlobalCapExceeded(side, getGlobalMaxOnHours())
+  if (reason === 'schedule') return isWhenEmptyDue(side)
   return cfg.enabled
     && presenceState(side) === 'empty'
     && isEmptyTimeoutElapsed(side, cfg.minutes)
@@ -233,7 +267,7 @@ async function powerOffSide(side: Side, reason: PowerOffReason): Promise<void> {
     let eligible = false
     await getTemperatureController().powerOff(side, () => (eligible = isStillEligible(side, reason)))
     if (eligible) {
-      console.log(`[auto-off] Powered off ${side} side (no presence detected)`)
+      console.log(`[auto-off] Powered off ${side} side (${reason === 'schedule' ? 'schedule ended' : 'no presence detected'})`)
     }
     else {
       console.log(`[auto-off] ${side}: power-off skipped, no longer eligible`)
@@ -256,6 +290,7 @@ function firePowerOff(side: Side, reason: PowerOffReason): void {
   powerOffInFlight.add(side)
   const p = powerOffSide(side, reason).finally(() => {
     clearEmptySince(side)
+    emptyAfterOff[side] = null
     powerOffInFlight.delete(side)
     pendingPowerOffs.delete(p)
   })
@@ -344,12 +379,27 @@ function evaluateSide(
   }
 }
 
+/** `when_empty` schedules, independent of the per-side auto-off settings. */
+function evaluateWhenEmpty(side: Side, config: Record<Side, SideConfig>): void {
+  if (powerOffInFlight.has(side)) return
+  const window = isSidePowered(side) && !hasActiveRunOnce(side) && !config[side].alwaysOn
+    ? whenEmptyWindow(side)
+    : null
+  if (!window || bedPresence(window.sides) !== 'empty') emptyAfterOff[side] = null
+  else emptyAfterOff[side] ??= Date.now()
+  if (window && isWhenEmptyDue(side)) {
+    console.log(`[auto-off] ${side}: turn-off-when-empty schedule is due, powering off`)
+    firePowerOff(side, 'schedule')
+  }
+}
+
 function poll(): void {
   const config = getAutoOffConfig()
   const globalMaxOnHours = getGlobalMaxOnHours()
   for (const side of SIDES) {
     try {
       evaluateSide(side, config, globalMaxOnHours)
+      evaluateWhenEmpty(side, config)
     }
     catch (error) {
       console.error(
@@ -380,6 +430,7 @@ export async function stopAutoOffWatcher(): Promise<void> {
   }
   clearEmptySince('left')
   clearEmptySince('right')
+  emptyAfterOff.left = emptyAfterOff.right = null
 
   // Await any in-flight powerOffSide() calls
   if (pendingPowerOffs.size > 0) {

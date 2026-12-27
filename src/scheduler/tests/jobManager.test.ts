@@ -94,7 +94,10 @@ vi.mock('@/src/streaming/broadcastMutationStatus', () => ({
 
 vi.mock('@/src/hardware/pumpStallGuard', () => pumpStallMock)
 
+const bedPresenceMock = vi.hoisted(() => vi.fn<(sides: string[]) => 'occupied' | 'empty' | 'unsensable'>())
+
 vi.mock('@/src/services/autoOffWatcher', () => ({
+  bedPresence: bedPresenceMock,
   cancelAutoOffTimer: vi.fn(),
 }))
 
@@ -2005,6 +2008,17 @@ describe('JobManager residual mutation contracts', () => {
       expect(warmup).not.toHaveBeenCalled()
       expect(schedule).not.toHaveBeenCalled()
       expect(control.powerOffLocked).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['occupied', []],
+      ['empty', [['left']]],
+      ['unsensable', [['left']]],
+    ] as const)('when_empty at the off time with the bed %s', async (presence, offs) => {
+      bedPresenceMock.mockReturnValue(presence)
+      await manager.runPowerOffJob({ ...power, endAction: 'when_empty' })
+      expect(bedPresenceMock).toHaveBeenCalledWith(['left'])
+      expect(control.powerOffLocked.mock.calls).toEqual(offs)
     })
 
     it('does not hold an away side own power-off for its hidden alarm', async () => {

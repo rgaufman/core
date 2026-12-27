@@ -29,7 +29,7 @@ const nameSchema = z.string().trim().min(1).max(30)
 const pointsSchema = z.record(timeStringSchema, temperatureSchema)
   .refine(points => Object.keys(points).length >= 2 && Object.keys(points).length <= 48, 'A saved curve needs 2-48 set points')
 
-const endActionSchema = z.enum(['turn_off', 'maintain'])
+const endActionSchema = z.enum(['turn_off', 'maintain', 'when_empty'])
 
 const daysSchema = z.object({
   left: z.array(dayOfWeekSchema).max(7).default([]),

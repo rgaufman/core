@@ -5,7 +5,7 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { Badge, Card, GhostIcon, SegmentedControl } from '@/src/components/ds'
 import { useTemperatureUnit } from '@/src/hooks/useTemperatureUnit'
 import { useTimeFormatter } from '@/src/hooks/useTimeFormatter'
-import { endActionForDay, type SchedulePowerRow, groupDaysBySharedCurve, type ScheduleGroup } from '@/src/lib/scheduleGrouping'
+import { END_ACTION_LABEL, endActionForDay, type SchedulePowerRow, groupDaysBySharedCurve, type ScheduleGroup } from '@/src/lib/scheduleGrouping'
 import { getCurrentDay, type DayOfWeek } from '@/src/lib/scheduleTime'
 import type { Side } from '@/src/providers/SideProvider'
 import { buildTimeline, chartDomain, CurveChart, useNowMinute } from './CurveChart'
@@ -132,7 +132,7 @@ export function PersonCurveList({ temps, power, names, onEdit, onDelete }: BothN
       {rows.map(({ side, group }) => {
         const label = formatDayRange(group.days)
         const paused = !!group.allDisabled
-        const meta = [formatWindow(group.setPoints, timeFormat), formatTempRange(group.setPoints, unit), group.endAction === 'maintain' ? 'Maintains final temperature' : null].filter(Boolean)
+        const meta = [formatWindow(group.setPoints, timeFormat), formatTempRange(group.setPoints, unit), END_ACTION_LABEL[group.endAction ?? 'turn_off']].filter(Boolean)
         return (
           <div key={`${side}-${group.key}`} className="flex min-w-0 items-center gap-3 border-b border-line py-2.5 last:border-b-0">
             <span className="w-[76px] shrink-0 truncate text-sm text-fg-2">{names[side]}</span>

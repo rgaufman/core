@@ -1,5 +1,6 @@
 'use client'
 
+import { END_ACTION_LABEL } from '@/src/lib/scheduleGrouping'
 import type { MouseEvent } from 'react'
 import { Pencil, Trash2 } from 'lucide-react'
 import { Card, GhostIcon, Toggle } from '@/src/components/ds'
@@ -67,7 +68,7 @@ export function SavedCurveCard({ template, daysLabel, onOpen, onToggle, onDelete
   const meta = [
     formatWindow(setPoints, timeFormat),
     formatTempRange(setPoints, unit, false),
-    template.endAction === 'maintain' ? 'Maintains final temperature' : null,
+    END_ACTION_LABEL[template.endAction],
   ].filter(Boolean).join(' · ')
   return (
     <Card flat dashed={!template.active} onClick={onOpen} className="gap-2 px-4 py-3.5" data-testid="library-curve">

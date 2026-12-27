@@ -342,6 +342,16 @@ it('renders the desktop editor during server rendering before media queries are 
   expect(html).toContain('Edit set point 11:15 PM')
 })
 
+it('offers turn off when empty, explains it, and saves the choice', async () => {
+  const s = render(<CurveEditor onClose={vi.fn()} initialDays={['monday']} initialSetPoints={INITIAL} />)
+  fireEvent.change(s.getByLabelText('After schedule ends'), { target: { value: 'when_empty' } })
+  expect((s.getByRole('option', { name: 'Turn off when empty' }) as HTMLOptionElement).selected).toBe(true)
+  expect(s.getByText(/Stays on while someone is in bed/)).toBeTruthy()
+  expect(s.queryByText('Power off')).toBeNull()
+  fireEvent.click(saveCurveButton(s))
+  await waitFor(() => expect(m.put).toHaveBeenCalledWith(expect.objectContaining({ endAction: 'when_empty' })))
+})
+
 it('preserves maintain on edit, removes the off badge, and saves the choice', async () => {
   const s = render(<CurveEditor onClose={vi.fn()} initialDays={['monday']} initialSetPoints={INITIAL} initialEndAction="maintain" />)
   expect((s.getByLabelText('After schedule ends') as HTMLSelectElement).value).toBe('maintain')

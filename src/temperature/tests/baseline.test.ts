@@ -108,8 +108,8 @@ describe('current recurring target', () => {
 })
 
 describe('scheduledSessionEnd', () => {
-  const night = (dayOfWeek: 'sunday' | 'monday' | 'tuesday', endAction: 'turn_off' | 'maintain' = 'turn_off') =>
-    ({ dayOfWeek, onTime: '21:00', offTime: '07:00', endAction })
+  const night = (dayOfWeek: 'sunday' | 'monday' | 'tuesday', endAction: 'turn_off' | 'maintain' | 'when_empty' = 'turn_off') =>
+    ({ dayOfWeek, onTime: '21:00', offTime: '07:00', endAction, updatedAt: 0 })
   const at = (iso: string) => new Date(iso).getTime()
   const rows = [night('sunday'), night('monday'), night('tuesday')] // 27-29 Sep 2026
 
@@ -130,6 +130,23 @@ describe('scheduledSessionEnd', () => {
 
   it('does not stretch a night to a power-off days away', () => {
     expect(scheduledSessionEnd([night('tuesday')], 'UTC', at('2026-09-30T04:30:00Z'))).toBeNull()
+  })
+
+  it('runs a when_empty night to six hours after the off time', () => {
+    const empty = [night('sunday', 'when_empty'), night('monday', 'when_empty')]
+    // Before the off time, and after it while the bed may still be occupied.
+    for (const now of ['2026-09-28T04:30:00Z', '2026-09-28T08:00:00Z']) {
+      expect(scheduledSessionEnd(empty, 'UTC', at(now))).toBe(at('2026-09-28T13:00:00Z'))
+    }
+    expect(scheduledSessionEnd(empty, 'UTC', at('2026-09-28T13:00:00Z'))).toBeNull()
+    const changed = empty.map(row => ({ ...row, updatedAt: at('2026-09-28T07:30:00Z') / 1000 }))
+    expect(scheduledSessionEnd(changed, 'UTC', at('2026-09-28T08:00:00Z'))).toBeNull()
+  })
+
+  it('counts the six hours as elapsed time across a DST change', () => {
+    // Sydney springs forward on 4 Oct 2026: 07:00 local is 20:00Z the day before.
+    const row = { ...night('sunday', 'when_empty'), offTime: '01:00' }
+    expect(scheduledSessionEnd([row], 'Australia/Sydney', at('2026-10-03T16:00:00Z'))).toBe(at('2026-10-03T21:00:00Z'))
   })
 })
 

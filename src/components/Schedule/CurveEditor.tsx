@@ -25,7 +25,7 @@ import {
 } from '@/src/lib/sleepCurve/generate'
 import { rebaseSetPoints } from '@/src/lib/sleepCurve/rebase'
 import { CURVE_NOTES_MAX } from '@/src/lib/sleepCurve/savePlan'
-import { type ScheduleEndAction, simplifySetPoints, sortChronological } from '@/src/lib/scheduleGrouping'
+import { type ScheduleEndAction, WHEN_EMPTY_HINT, simplifySetPoints, sortChronological } from '@/src/lib/scheduleGrouping'
 import { type CurveDays, type DayMove, hasDays, type LibrarySide, NO_DAYS, normalizeDays, planClaims, setPointsToPoints, uniqueCurveName } from '@/src/lib/scheduleLibrary'
 import { useTemperatureUnit } from '@/src/hooks/useTemperatureUnit'
 import { displayToSetpointF, setpointFToDisplay } from '@/src/lib/tempUtils'
@@ -393,11 +393,14 @@ export function CurveEditor({
             >
               <option value="turn_off">Turn off</option>
               <option value="maintain">Maintain final temperature</option>
+              <option value="when_empty">Turn off when empty</option>
             </select>
             <p className="text-xs text-fg-2">
-              {endAction === 'maintain'
-                ? 'Keeps the final temperature until you turn it off or another schedule or automation takes over. Auto-off limits still apply.'
-                : 'Turns the Pod off at the final set point.'}
+              {{
+                turn_off: 'Turns the Pod off at the final set point.',
+                maintain: 'Keeps the final temperature until you turn it off or another schedule or automation takes over. Auto-off limits still apply.',
+                when_empty: WHEN_EMPTY_HINT,
+              }[endAction]}
             </p>
           </Card>
 

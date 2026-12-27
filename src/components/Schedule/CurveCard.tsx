@@ -8,7 +8,7 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge, Card, GhostIcon, StatusDot } from '@/src/components/ds'
 import type { ScheduleGroup } from '@/src/lib/scheduleGrouping'
-import { sortChronological } from '@/src/lib/scheduleGrouping'
+import { END_ACTION_LABEL, sortChronological } from '@/src/lib/scheduleGrouping'
 
 import { useTemperatureUnit } from '@/src/hooks/useTemperatureUnit'
 import { formatSetpointF, setpointFToDisplay, type TempUnit } from '@/src/lib/tempUtils'
@@ -77,7 +77,7 @@ function formatDuration(minutes: number): string {
  * ramp before the longest hold, the hold itself, the ramp after it, and power
  * off. Points that repeat the previous temperature are ignored.
  */
-export function curvePhases(setPoints: Array<{ time: string, temperature: number }>, endAction: 'turn_off' | 'maintain' = 'turn_off'): CurvePhase[] {
+export function curvePhases(setPoints: Array<{ time: string, temperature: number }>, endAction: 'turn_off' | 'maintain' | 'when_empty' = 'turn_off'): CurvePhase[] {
   const pts = dropHolds(buildTimeline(setPoints))
   if (pts.length === 0) return []
   if (pts.length === 1) return [{ time: pts[0].item.time, caption: 'Power on', to: pts[0].temperature }]
@@ -105,14 +105,17 @@ export function curvePhases(setPoints: Array<{ time: string, temperature: number
     const start = pts[hold].temperature
     phases.push({ time: pts[hold + 1].item.time, caption: 'Wake ramp', from: start, to: extreme(start, pts.slice(hold + 1, last)) })
   }
-  phases.push(endAction === 'maintain'
-    ? { time: pts[last].item.time, caption: 'Maintain temperature', to: pts[last].temperature }
-    : { time: pts[last].item.time, caption: 'Power off' })
+  const end = {
+    turn_off: { caption: 'Power off' },
+    maintain: { caption: 'Maintain temperature', to: pts[last].temperature },
+    when_empty: { caption: 'Off when empty', to: pts[last].temperature },
+  }
+  phases.push({ time: pts[last].item.time, ...end[endAction] })
   return phases
 }
 
 /** The night's phases as columns: time, temperature (or ramp), caption. */
-export function PhaseStrip({ setPoints, className, endAction = 'turn_off' }: { endAction?: 'turn_off' | 'maintain', setPoints: Array<{ time: string, temperature: number }>, className?: string }) {
+export function PhaseStrip({ setPoints, className, endAction = 'turn_off' }: { endAction?: 'turn_off' | 'maintain' | 'when_empty', setPoints: Array<{ time: string, temperature: number }>, className?: string }) {
   const { formatTime } = useTimeFormatter()
   const { unit } = useTemperatureUnit()
   const phases = curvePhases(setPoints, endAction)
@@ -164,7 +167,7 @@ export function CurveCard({ group, onEdit, onDelete, isActive = false, nextEvent
   const sleepWindow = formatWindow(group.setPoints, timeFormat)
   const active = isActive && hasSetPoints && !paused
 
-  const endLabel = group.endAction === 'maintain' ? 'Maintains final temperature' : null
+  const endLabel = END_ACTION_LABEL[group.endAction ?? 'turn_off']
 
   const actions = (
     <div className="ml-auto flex items-center gap-1">

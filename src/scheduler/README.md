@@ -133,11 +133,20 @@ enum JobType {
 ## After a recurring schedule ends
 
 Power rows retain `onTime` and `offTime` and add `endAction`: `turn_off`
-(the migration and API default) or `maintain`. With `maintain`, the scheduler
+(the migration and API default), `maintain` or `when_empty`. With `maintain`, the scheduler
 registers power-on and temperature jobs but no power-off job. The final
 scheduled temperature remains the baseline until another temperature request
 wins. Manual off, away mode, bed-exit auto-off, the global on-time cap, and
 pump protection continue to work normally. Run-once sessions are unchanged.
+
+With `when_empty`, the power-off job still runs at `offTime`, and turns the side
+off unless a person is in bed (a pet counts as empty; unreadable presence turns
+it off). A side left on is turned off by the auto-off watcher once it has been
+reliably empty for 30 minutes, or 6 hours after `offTime` whatever the sensor
+says. The watcher derives this from the schedule rows and the clock, so it
+survives a restart. It leaves alone run-once and always-on sides and a side
+switched on after `offTime`; a later on time, or disabling or changing the row,
+ends the rule. Zones mirroring one sleeper are judged as one bed.
 
 Changing the end action cancels any previous shutdown, including a shutdown
 held for an alarm. Loading schedules after a restart applies the saved action.

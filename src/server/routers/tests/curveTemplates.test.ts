@@ -147,6 +147,12 @@ describe('curveTemplates router', () => {
     expect(sideRows('left').friday.power).toBe('22:00-06:30@70:maintain')
   })
 
+  it('put accepts when_empty and writes it to the power window', async () => {
+    await curve('Stay', { left: ['friday'] }, true, { endAction: 'when_empty' })
+    expect(sideRows('left').friday.power).toBe('22:00-06:30@70:when_empty')
+    await expect(curve('Bad', { left: ['monday'] }, true, { endAction: 'whenever' })).rejects.toThrow()
+  })
+
   it('put saves an active curve with no days as off and writes nothing', async () => {
     const { curve: c } = await curve('Nowhere', {}, true)
     expect(c.active).toBe(false)
