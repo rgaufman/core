@@ -398,6 +398,11 @@ with the pump still driven trips exactly as before.
 
 ## Revisions
 
+**2026-05-31 (protection is opt-in).** `pumpStallProtectionEnabled` defaults to
+`false`, not the `true` shown in "Settings" above. It acts on RPM data that not
+all pods report consistently, and a feature that cuts power must not default on.
+Migration 0011 changed the default and 0012 turned it off on existing installs.
+
 **2026-07-29 (field data).** Three changes after the guard ran on real pods:
 
 1. **Time-based dwell floor.** Frame-based dwell alone (`dwellSamples`, default

@@ -210,6 +210,10 @@ Restore full internet access:
 sudo scripts/internet-control unblock
 ```
 
+`unblock` clears the rules in the filter, nat and mangle tables but resets only
+the filter table's default policies. If you added your own `DROP` policy to the
+mangle table, reset it first, or the pod drops off the home network as well.
+
 **Features:**
 - Blocks both IPv4 and IPv6 (prevents bypass)
 - Preserves local network access

@@ -36,6 +36,10 @@ On older installs without these options, use:
 journalctl -u frank.service -u sleepypod.service --since '2026-10-05 19:50:00 UTC' --until '2026-10-05 20:05:00 UTC' --no-pager
 ```
 
+A pod that has not reached a time server can start each boot with a wrong clock,
+so a `--since` window may also match older boots. Add `-b` to stay in the current
+boot, for example `journalctl -b -u frank --no-pager`, and check `date` first.
+
 If heart rate and breathing never appear (for example a Pod 2 cover on a Pod 3
 hub, which sends `piezo-sub` records), run the guided piezo capture. It records
 an empty bed, then someone lying on each side, reports whether each piezo

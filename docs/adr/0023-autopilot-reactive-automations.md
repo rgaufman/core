@@ -256,11 +256,14 @@ the engine — so shipping it in P0 is premature surface.
 
 ### Open questions
 
-- **Live signal coverage.** P0/P1 wire only the reliably-available device
-  signals (per-side temperature/level, `water.low`). Biometric, ambient, and
-  enum/bool signals read `undefined`→skip until their readers land. Active
-  rules can only fire on what is wired; backtests already replay the full
-  recorded series. Tracked as the next phase.
+- **Live signal coverage.** P0/P1 wired only the reliably-available device
+  signals (per-side temperature/level, `water.low`). Since June 2026
+  `BiometricsSignalReader` (`signals.biometrics.ts`) also feeds the live engine
+  heart rate, HRV, breathing rate, movement, surface and water temperature,
+  capacitance, and ambient temperature, humidity and light, each only while its
+  source is fresh. Active rules can therefore fire on them. Enum/bool signals
+  still read `undefined`→skip. The builder's `LIVE_SIGNALS` list does not include
+  these yet, so it still labels rules that read them "backtest only".
 - **Per-signal cadence.** A single 60s tick is correct for the current signal
   set; faster-moving signals may later justify per-signal sampling.
 - **Per-side target history is not persisted**, so edge-mode backtests compute
