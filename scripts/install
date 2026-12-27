@@ -37,6 +37,15 @@ echo ""
 #                      /persistent by total partition size (see scripts/lib/relocation-helpers).
 #   --swap-dir         Where the build-time swap file lives. Default: auto-pick
 #                      rootfs vs /persistent by total partition size.
+#   --offline          Install with no internet from files staged beforehand.
+#                      Needs --local, --store-dir and --prebuilds-dir; see
+#                      "Installing without internet" in docs/DEPLOYMENT.md.
+#   --store-dir DIR    (with --offline) Filled pnpm store.
+#   --prebuilds-dir DIR  (with --offline) Holds the better-sqlite3 binary tarball.
+OFFLINE=false
+OFFLINE_STORE_DIR=""
+OFFLINE_PREBUILDS_DIR=""
+PNPM_OFFLINE_ARGS=()
 INSTALL_LOCAL=false
 SKIP_SSH=false
 SSH_KEY_ARG=""
@@ -52,6 +61,9 @@ DATA_DIR_OVERRIDE="${DATA_DIR:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --local)              INSTALL_LOCAL=true ;;
+    --offline)            OFFLINE=true ;;
+    --store-dir)          shift; OFFLINE_STORE_DIR="${1:-}" ;;
+    --prebuilds-dir)      shift; OFFLINE_PREBUILDS_DIR="${1:-}" ;;
     --no-ssh)             SKIP_SSH=true ;;
     --ssh-key)            shift; SSH_KEY_ARG="${1:-}" ;;
     --branch)             shift; INSTALL_BRANCH="${1:-}" ;;
@@ -622,6 +634,39 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
+NODE_WANTED=24
+NODE_FULL="24.22.1"
+
+# Check the security patch floor as well as the supported major version.
+# A major-only check would leave vulnerable Node 24 installations untouched.
+node_version_is_supported() {
+  local version="${1#v}" major minor patch
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  IFS=. read -r major minor patch <<< "$version"
+  [ "$major" -eq "$NODE_WANTED" ] &&
+    { [ "$minor" -gt 22 ] || { [ "$minor" -eq 22 ] && [ "$patch" -ge 1 ]; }; }
+}
+CURRENT_NODE_VERSION=""
+
+# --offline: stop here, before anything changes, if a later step would need the
+# internet.
+if [ "$OFFLINE" = true ]; then
+  if [ "$INSTALL_LOCAL" != true ] || [ -n "$INSTALL_BRANCH" ] || [ -n "$ARTIFACT_URL_OVERRIDE" ]; then
+    echo "Error: --offline cannot download code. Copy it to /home/dac/sleepypod-core and pass --local, without --branch or --artifact-url." >&2
+    exit 1
+  fi
+  INSTALL_DIR="/home/dac/sleepypod-core"
+  if [ ! -f "$INSTALL_DIR/scripts/lib/offline-helpers" ]; then
+    echo "Error: --offline needs the code in $INSTALL_DIR ($INSTALL_DIR/scripts/lib/offline-helpers not found)." >&2
+    exit 1
+  fi
+  source "$INSTALL_DIR/scripts/lib/offline-helpers"
+  offline_preflight "$INSTALL_DIR" "$OFFLINE_STORE_DIR" "$OFFLINE_PREBUILDS_DIR" || exit 1
+  PNPM_OFFLINE_ARGS=(--offline --store-dir "$OFFLINE_STORE_DIR")
+  export UV_OFFLINE=1
+  export npm_config_better_sqlite3_local_prebuilds="$OFFLINE_PREBUILDS_DIR"
+fi
+
 preflight_free_sleep_conflict
 
 # Force /usr/local/bin to the front of PATH and strip Volta entries.
@@ -703,20 +748,24 @@ echo "Blocking Eight Sleep telemetry..."
 block_stock_telemetry_from "$PWD" || block_stock_telemetry_from "$INSTALL_DIR" || true
 
 # Handle WAN connectivity — always needed (npm packages, node binary download)
-echo "Checking network connectivity..."
-if ! curl -sf --max-time 10 https://github.com > /dev/null 2>&1; then
-  if wan_is_blocked; then
-    echo "WAN is blocked by iptables. Temporarily unblocking for install..."
-    WAN_WAS_BLOCKED=true
-    unblock_wan
-    # Re-check after unblock
-    if ! curl -sf --max-time 10 https://github.com > /dev/null 2>&1; then
-      echo "Error: Still cannot reach GitHub after unblocking. Check Wi-Fi." >&2
+if [ "$OFFLINE" = true ]; then
+  echo "Offline install: skipping the GitHub check."
+else
+  echo "Checking network connectivity..."
+  if ! curl -sf --max-time 10 https://github.com > /dev/null 2>&1; then
+    if wan_is_blocked; then
+      echo "WAN is blocked by iptables. Temporarily unblocking for install..."
+      WAN_WAS_BLOCKED=true
+      unblock_wan
+      # Re-check after unblock
+      if ! curl -sf --max-time 10 https://github.com > /dev/null 2>&1; then
+        echo "Error: Still cannot reach GitHub after unblocking. Check Wi-Fi." >&2
+        exit 1
+      fi
+    else
+      echo "Error: Cannot reach GitHub. Check network and try again." >&2
       exit 1
     fi
-  else
-    echo "Error: Cannot reach GitHub. Check network and try again." >&2
-    exit 1
   fi
 fi
 
@@ -961,8 +1010,6 @@ fi
 # ============================================================================
 # Install Node.js via binary download (works on any Linux, no apt required)
 # ============================================================================
-NODE_WANTED=24
-NODE_FULL="24.22.1"
 NODE_DIR="/usr/local/lib/nodejs"
 
 # Detect architecture
@@ -974,15 +1021,6 @@ case "$ARCH" in
   *)             echo "Error: Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 
-# Check the security patch floor as well as the supported major version.
-# A major-only check would leave vulnerable Node 24 installations untouched.
-node_version_is_supported() {
-  local version="${1#v}" major minor patch
-  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
-  IFS=. read -r major minor patch <<< "$version"
-  [ "$major" -eq "$NODE_WANTED" ] &&
-    { [ "$minor" -gt 22 ] || { [ "$minor" -eq 22 ] && [ "$patch" -ge 1 ]; }; }
-}
 CURRENT_NODE_VERSION=$(node -v 2>/dev/null || true)
 if ! node_version_is_supported "$CURRENT_NODE_VERSION"; then
   echo "Installing Node.js $NODE_FULL ($NODE_ARCH)..."
@@ -1302,7 +1340,7 @@ fi
 
 # Install production dependencies (prebuild-install downloads prebuilt better-sqlite3)
 echo "Installing dependencies..."
-CI=true pnpm install --frozen-lockfile --prod
+CI=true pnpm install --frozen-lockfile --prod ${PNPM_OFFLINE_ARGS[@]+"${PNPM_OFFLINE_ARGS[@]}"}
 
 # Verify better-sqlite3 native module is ready
 if [ ! -f "$INSTALL_DIR/node_modules/better-sqlite3/build/Release/better_sqlite3.node" ] && \
@@ -1327,7 +1365,7 @@ if [ -d "$INSTALL_DIR/.next" ]; then
 else
   echo "No pre-built .next found, building from source..."
   echo "Installing all dependencies (including devDependencies for build)..."
-  CI=true pnpm install --frozen-lockfile
+  CI=true pnpm install --frozen-lockfile ${PNPM_OFFLINE_ARGS[@]+"${PNPM_OFFLINE_ARGS[@]}"}
   SP_BRANCH="$EFFECTIVE_BRANCH" pnpm build
 fi
 
@@ -1790,7 +1828,8 @@ else
   # so removing cache files here only deletes one of two refcounts on each
   # inode — the .venv keeps the data alive. Saves ~250 MB of rootfs at the
   # cost of re-downloading wheels on the next install.
-  if command -v uv &>/dev/null; then
+  # Offline, the cache was staged by hand and cannot be downloaded again.
+  if [ "$OFFLINE" != true ] && command -v uv &>/dev/null; then
     echo "Cleaning uv download cache..."
     uv cache clean >/dev/null 2>&1 || true
   fi

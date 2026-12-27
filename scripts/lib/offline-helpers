@@ -1,0 +1,128 @@
+#!/bin/bash
+# Preflight for `scripts/install --offline`. Sourced, not run.
+# Everything the install would otherwise download is checked before anything on
+# the Pod changes. The caller defines node_version_is_supported.
+
+OFFLINE_BIN="${OFFLINE_BIN:-/usr/local/bin}"
+OFFLINE_PREFIX="${OFFLINE_PREFIX:-/usr/local}"
+OFFLINE_UV_ROOT="${OFFLINE_UV_ROOT:-/opt/sleepypod}"
+OFFLINE_MISSING=()
+
+offline_missing() {
+  OFFLINE_MISSING+=("$1")
+}
+
+# The installer removes links in /usr/local/bin that leave /usr/local, so a
+# staged tool must not be one of those.
+offline_tool_staged() {
+  local path="$OFFLINE_BIN/$1"
+  [ -x "$path" ] || return 1
+  [ -L "$path" ] || return 0
+  case "$(readlink -f "$path")" in
+    "$OFFLINE_PREFIX"/*) return 0 ;;
+  esac
+  return 1
+}
+
+# Install production packages from the store into a scratch copy.
+offline_try_pnpm() {
+  local install_dir="$1" store_dir="$2" scratch="$3" file
+  for file in package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc patches; do
+    if [ -e "$install_dir/$file" ]; then cp -r "$install_dir/$file" "$scratch/"; fi
+  done
+  (cd "$scratch" && CI=true "$OFFLINE_BIN/pnpm" install --frozen-lockfile --prod --ignore-scripts --offline --store-dir "$store_dir")
+}
+
+# Build each module's environment from the uv cache into a scratch copy.
+offline_try_uv() {
+  local module="$1" scratch="$2"
+  cp -r "$module/." "$scratch/"
+  (
+    if [ -f "$INSTALL_DIR/scripts/pod/capabilities" ]; then source "$INSTALL_DIR/scripts/pod/capabilities"; fi
+    args=(--frozen --offline)
+    if [ "${SYSTEM_PYTHON_STDLIB_INTACT:-true}" = "false" ]; then args+=(--python-preference only-managed); fi
+    cd "$scratch" && UV_CACHE_DIR="$OFFLINE_UV_ROOT/uv-cache" UV_PYTHON_INSTALL_DIR="$OFFLINE_UV_ROOT/python" \
+      UV_PYTHON_DOWNLOADS=never uv sync "${args[@]}"
+  )
+}
+
+# offline_preflight INSTALL_DIR STORE_DIR PREBUILDS_DIR
+# Prints everything that is missing and returns 1 if anything is.
+offline_preflight() {
+  local install_dir="$1" store_dir="$2" prebuilds_dir="$3"
+  local node_ok=false pnpm_ok=false wanted="" found sqlite arch prebuild scratch module
+  OFFLINE_MISSING=()
+  PATH="$OFFLINE_BIN:$PATH"
+
+  if [ ! -f "$install_dir/package.json" ]; then
+    offline_missing "the code in $install_dir (copy a release tarball's contents there)"
+  elif [ ! -f "$install_dir/.next/standalone/server.js" ]; then
+    offline_missing "the pre-built app, $install_dir/.next/standalone/server.js (use a release tarball, not a source one)"
+  fi
+
+  case "$store_dir" in
+    /*) [ -d "$store_dir" ] || offline_missing "the pnpm store directory $store_dir" ;;
+    *) offline_missing "--store-dir <absolute path to a filled pnpm store>" ;;
+  esac
+
+  found=""
+  if offline_tool_staged node; then found=$("$OFFLINE_BIN/node" -v); fi
+  if node_version_is_supported "$found"; then
+    node_ok=true
+  else
+    offline_missing "a supported Node.js at $OFFLINE_BIN/node, unpacked under $OFFLINE_PREFIX (found: ${found:-none})"
+  fi
+
+  if [ -f "$install_dir/package.json" ]; then
+    wanted=$(sed -n 's/.*"packageManager": *"pnpm@\([0-9.]*\).*/\1/p' "$install_dir/package.json")
+  fi
+  found=""
+  # Run from / so pnpm does not try to fetch the version the project pins.
+  if offline_tool_staged pnpm; then found=$(cd / && "$OFFLINE_BIN/pnpm" --version) || found=""; fi
+  if [ -n "$found" ] && [ "$found" = "$wanted" ]; then
+    pnpm_ok=true
+  else
+    offline_missing "pnpm ${wanted:-(the version in package.json)} at $OFFLINE_BIN/pnpm, installed under $OFFLINE_PREFIX (found: ${found:-none})"
+  fi
+
+  case "$prebuilds_dir" in
+    /*)
+      if [ "$node_ok" = true ] && [ -f "$install_dir/pnpm-lock.yaml" ]; then
+        sqlite=$(sed -n 's/^  better-sqlite3@\([0-9.]*\):.*/\1/p' "$install_dir/pnpm-lock.yaml" | sort -u)
+        case "$(uname -m)" in
+          aarch64|arm64) arch=arm64 ;;
+          x86_64) arch=x64 ;;
+          *) arch=arm ;;
+        esac
+        prebuild="better-sqlite3-v$sqlite-node-v$("$OFFLINE_BIN/node" -p process.versions.modules)-linux-$arch.tar.gz"
+        [ -f "$prebuilds_dir/$prebuild" ] || offline_missing "the better-sqlite3 binary $prebuilds_dir/$prebuild"
+      fi
+      ;;
+    *) offline_missing "--prebuilds-dir <absolute path holding the better-sqlite3 release tarball>" ;;
+  esac
+
+  command -v uv >/dev/null 2>&1 || offline_missing "uv on the PATH (put it in $OFFLINE_BIN)"
+  [ -d "$OFFLINE_UV_ROOT/uv-cache" ] || offline_missing "the filled uv cache $OFFLINE_UV_ROOT/uv-cache"
+
+  # Only a trial run shows that the store and cache are complete.
+  if [ "$pnpm_ok" = true ] && [ -d "$store_dir" ] && [ -f "$install_dir/pnpm-lock.yaml" ]; then
+    echo "Offline check: trying the pnpm install from $store_dir..."
+    scratch=$(mktemp -d "${store_dir%/}.check.XXXXXX")
+    offline_try_pnpm "$install_dir" "$store_dir" "$scratch" || offline_missing "packages in the pnpm store $store_dir (see the pnpm error above)"
+    rm -rf "$scratch"
+  fi
+  if command -v uv >/dev/null 2>&1 && [ -d "$OFFLINE_UV_ROOT/uv-cache" ] && [ -d "$store_dir" ]; then
+    for module in "$install_dir"/modules/*/; do
+      [ -f "$module/pyproject.toml" ] && [ -f "$module/uv.lock" ] || continue
+      echo "Offline check: trying uv sync for $(basename "$module")..."
+      scratch=$(mktemp -d "${store_dir%/}.check.XXXXXX")
+      offline_try_uv "$module" "$scratch" || offline_missing "Python or wheels for module $(basename "$module") in $OFFLINE_UV_ROOT (see the uv error above)"
+      rm -rf "$scratch"
+    done
+  fi
+
+  [ ${#OFFLINE_MISSING[@]} -eq 0 ] && return 0
+  echo "Error: --offline cannot install without the internet. Nothing was changed. Missing:" >&2
+  printf '  - %s\n' "${OFFLINE_MISSING[@]}" >&2
+  return 1
+}

@@ -302,6 +302,28 @@ With dnsmasq, every `*.8slp.net` name and `kinesis.us-east-1.amazonaws.com` is N
 
 `frank` (frankenfirmware) also handles the sensor/frozen hardware communication — capSense, bed temperatures, pump control, piezo. Stopping it would break all biometrics. `Capybara` is only the cloud API client and could be disabled, but blocking its names is safer and doesn't risk breaking undiscovered local dependencies.
 
+## Installing without internet
+
+`scripts/install --offline` installs from files you copy to the Pod first. It does not build or download that bundle. Before changing anything it checks each item, including a trial `pnpm install` and `uv sync` in a scratch directory beside the store, and lists what is missing.
+
+| Stage on the Pod | Where |
+|---|---|
+| Contents of a release `sleepypod-core.tar.gz` (it includes `.next`) | `/home/dac/sleepypod-core` |
+| Node.js, the version `scripts/install` requires, linux build | unpacked under `/usr/local/lib/nodejs`, `node` and `npm` linked into `/usr/local/bin` |
+| pnpm, exactly the `packageManager` version in `package.json` | `/usr/local/bin/pnpm` (installed under `/usr/local`) |
+| uv | `/usr/local/bin/uv` |
+| Python 3.10 (unless the system Python is usable) | `/opt/sleepypod/python` |
+| uv cache filled for every `modules/*/uv.lock`, Pod platform | `/opt/sleepypod/uv-cache` |
+| pnpm store filled for `pnpm-lock.yaml`, Pod platform | any directory, passed as `--store-dir` |
+| `better-sqlite3-v<version>-node-v<ABI>-linux-arm64.tar.gz` from the better-sqlite3 GitHub release | any directory, passed as `--prebuilds-dir` |
+
+```bash
+sudo bash /home/dac/sleepypod-core/scripts/install --local --offline \
+  --store-dir /home/dac/offline/pnpm-store --prebuilds-dir /home/dac/offline
+```
+
+The uv cache is kept after an offline install. A later `sp-update` still needs the internet.
+
 ## Replacing free-sleep
 
 `free-sleep.service` and `sleepypod.service` both bind to port 3000 — only one can run. free-sleep also persists drop-all iptables rules that reload on every boot and fight sleepypod's own firewall, so the installer **refuses to install by default** when it finds free-sleep's units, `/home/dac/free-sleep`, or `/persistent/free-sleep-data`, and prints the manual cleanup block. The user-facing walkthrough is [Migrating from free-sleep](https://sleepypod.github.io/core/migrating-from-free-sleep/).
