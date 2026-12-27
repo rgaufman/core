@@ -79,6 +79,13 @@ using the existing debounce. Display the hold expiry and offer an explicit
 Resume action; no client-side scheduling or later reconnect is required. Upgrade
 core before sending the new optional field to an older strict-validation API.
 
+## Cover buttons
+
+A press on the cover changes the firmware's level directly, without a hold. It
+stands until the winning target next changes. Presses move ten levels at a time
+and can land on level 0, which reads as off; the next press turns the side back
+on, and the controller accepts that level instead of re-sending its own target.
+
 ## Resume, power, and alarms
 
 Schedule and run-once clocks continue during a hold. On expiry or Resume, core

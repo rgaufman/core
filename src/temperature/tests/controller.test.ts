@@ -65,6 +65,62 @@ describe('temperature arbitration', () => {
     }
   })
 
+  describe('a cover press that steps through neutral', () => {
+    it('is not undone when the side reads on again', async () => {
+      const h = harness()
+      await h.controller.reconcile('left')
+      expect(h.apply).toHaveBeenCalledTimes(1)
+      h.powered.left = false // the press landed on level 0, which reads as off
+      await h.controller.reconcile('left')
+      await h.controller.reconcile('left')
+      h.powered.left = true // the next press left neutral
+      await h.controller.reconcile('left')
+      await h.controller.reconcile('left')
+      expect(h.apply).toHaveBeenCalledTimes(1)
+    })
+
+    it('lasts until the next schedule step, even when one passed while neutral', async () => {
+      const h = harness()
+      await h.controller.reconcile('left')
+      h.powered.left = false
+      await h.controller.reconcile('left')
+      h.baselines.left = [request('schedule', 70)]
+      await h.controller.reconcile('left')
+      h.powered.left = true
+      await h.controller.reconcile('left')
+      expect(h.apply).toHaveBeenCalledTimes(1)
+      h.baselines.left = [request('schedule', 66)]
+      await h.controller.reconcile('left')
+      expect(h.apply).toHaveBeenCalledTimes(2)
+      expect(h.apply).toHaveBeenLastCalledWith('left', 66)
+    })
+
+    it('still gives way to a manual target set while neutral', async () => {
+      const h = harness()
+      await h.controller.reconcile('left')
+      h.powered.left = false
+      await h.controller.reconcile('left')
+      await h.controller.setManual('left', 80)
+      h.holds.left = null
+      await h.controller.reconcile('left')
+      expect(h.apply).toHaveBeenLastCalledWith('left', 72)
+    })
+
+    it('does not weaken recovery after a safety cutoff', async () => {
+      const h = harness()
+      await h.controller.reconcile('left')
+      h.powered.left = false
+      await h.controller.reconcile('left')
+      h.blocked.left = true
+      await h.controller.reconcile('left')
+      h.blocked.left = false
+      h.powered.left = true
+      await h.controller.reconcile('left')
+      expect(h.apply).toHaveBeenCalledTimes(2)
+      expect(h.apply).toHaveBeenLastCalledWith('left', 72)
+    })
+  })
+
   it('publishes ownership changes without repeating unchanged periodic status', async () => {
     const h = harness()
     await h.controller.reconcile('left')

@@ -92,6 +92,12 @@ export class TemperatureController {
 
   private appliedDeadline: Record<Side, number | null> = { left: null, right: null }
 
+  /**
+   * Sides that went neutral mid-session without a command from here: a cover
+   * press can step the level through 0, which reads as off.
+   */
+  private wentNeutral: Record<Side, boolean> = { left: false, right: false }
+
   private published: Partial<Record<Side, string>> = {}
 
   private publishStatus(side: Side, status: TemperatureControlStatus): void {
@@ -161,6 +167,7 @@ export class TemperatureController {
     try {
       this.deps.writeHardwareDeadline(side, durationSec === undefined ? null : now + durationSec * 1_000)
       await this.deps.apply(side, temperature, durationSec)
+      this.wentNeutral[side] = false
       this.applied[side] = temperature
       this.appliedDeadline[side] = this.deps.readHardwareDeadline(side)
       this.poweredOff[side] = false
@@ -217,6 +224,7 @@ export class TemperatureController {
       this.deps.writeHardwareDeadline(side, previousDeadline)
       throw error
     }
+    this.wentNeutral[side] = false
     this.applied[side] = temperature
     this.appliedDeadline[side] = this.hardwareDeadline(side, selected)
     this.poweredOff[side] = false
@@ -288,6 +296,7 @@ export class TemperatureController {
 
   /** Call after power-off, safety cutoff, or an independently observed target change. */
   invalidate(side: Side): void {
+    this.wentNeutral[side] = false
     this.applied[side] = null
     this.appliedDeadline[side] = null
   }
@@ -300,6 +309,7 @@ export class TemperatureController {
   /** Called only after a successful, guard-authorized restore under the side lock. */
   recoveredLocked(side: Side, temperature: number): void {
     this.poweredOff[side] = false
+    this.wentNeutral[side] = false
     this.applied[side] = temperature
     this.appliedDeadline[side] = this.hardwareDeadline(side, this.select(side, this.deps.now()))
   }
@@ -362,6 +372,14 @@ export class TemperatureController {
       this.publishStatus(side, status)
       return status
     }
+    if (this.wentNeutral[side] && !this.deps.isBlocked(side) && this.isPowered(side)) {
+      // Someone at the bed stepped through neutral and out the other side.
+      // Take that like any other cover press: it stands until the target
+      // changes. Re-sending the current target here would undo the press.
+      this.wentNeutral[side] = false
+      this.applied[side] = selected?.temperature ?? null
+      this.appliedDeadline[side] = this.hardwareDeadline(side, selected)
+    }
     if (selected && !this.deps.isBlocked(side) && this.isPowered(side)
       && (force || selected.temperature !== this.applied[side]
         || this.hardwareDeadline(side, selected) !== this.appliedDeadline[side])) {
@@ -381,7 +399,11 @@ export class TemperatureController {
         this.appliedDeadline[side] = this.hardwareDeadline(side, selected)
       }
     }
-    if (this.deps.isBlocked(side) || !this.isPowered(side)) this.applied[side] = null
+    if (this.deps.isBlocked(side)) this.invalidate(side)
+    else if (!this.isPowered(side)) {
+      if (this.applied[side] !== null && !this.poweredOff[side]) this.wentNeutral[side] = true
+      this.applied[side] = null
+    }
     const status = this.status(side)
     this.publishStatus(side, status)
     return status
