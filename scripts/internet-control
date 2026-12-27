@@ -187,6 +187,11 @@ DNS_PROBE_NAME="sleepypod-probe.${DNS_BLOCK_ZONES[0]}"
 # system resolver, which reads /etc/hosts before DNS.
 DNS_FRANK_NAME="raw-api-upload.${DNS_BLOCK_ZONES[0]}"
 DNS_KNOWN_GOOD="github.com"
+# A record only our dnsmasq has, so it can be shown to answer with no upstream.
+DNS_LOCAL_NAME="dns-check.sleepypod.internal"
+DNS_LOCAL_ADDRESS="192.0.2.53"
+# Set to false by add_dns_block when DNS already fails before the change.
+DNS_NEED_UPSTREAM=true
 DNS_VERIFY_ATTEMPTS=15
 DNS_RECOVERY_SECONDS=60
 
@@ -232,6 +237,7 @@ dnsmasq_conf_content() {
   echo "port=53"
   echo "resolv-file=$NM_UPSTREAM_RESOLV"
   echo "cache-size=1000"
+  echo "host-record=$DNS_LOCAL_NAME,$DNS_LOCAL_ADDRESS"
   # No address: dnsmasq answers NXDOMAIN for the zone and every subdomain.
   for zone in "${DNS_BLOCK_ZONES[@]}"; do
     echo "address=/$zone/"
@@ -252,6 +258,9 @@ ExecStartPre=/bin/sh $DNS_HOOK down
 ExecStart=$1 -k --conf-file=$DNS_CONF
 ExecStartPost=/bin/sh $DNS_HOOK up
 ExecStopPost=/bin/sh $DNS_HOOK down
+# With no internet a lookup in the hook can wait out its own timeout, and
+# several of those would pass systemd's default start limit.
+TimeoutStartSec=300
 Restart=always
 RestartSec=10
 
@@ -263,7 +272,9 @@ EOF
 # Run by the unit around dnsmasq (busybox sh). "up" repoints resolv.conf once
 # dnsmasq forwards the known-good name and gives the probe no address, then
 # undoes it if frank's name still resolves through the system resolver (an
-# /etc/hosts entry beats NXDOMAIN); "down" puts the original symlink back if
+# /etc/hosts entry beats NXDOMAIN). With no internet (the original resolver
+# cannot resolve the known-good name either) dnsmasq's own record is enough
+# after a few tries; "down" puts the original symlink back if
 # resolv.conf still points at ours.
 dns_hook_content() {
   cat << EOF
@@ -279,6 +290,21 @@ restore() {
     ln -sfn "\$target" "\$ROOT$RESOLV_CONF"
   fi
 }
+swap() {
+  ln -sfn $DNS_RESOLV "\$ROOT$RESOLV_CONF"
+  # ping resolves like frank (/etc/hosts first) and prints the address before sending.
+  if command -v ping >/dev/null 2>&1 && ping -c 1 -W 1 $DNS_FRANK_NAME 2>/dev/null | grep -q '^PING'; then
+    restore
+    echo "$DNS_FRANK_NAME still resolves through the system resolver (check /etc/hosts); /etc/resolv.conf left on the original resolver" >&2
+    exit 1
+  fi
+  exit 0
+}
+# Before the swap the system resolver is still the original one.
+offline() {
+  original=\$(nslookup $DNS_KNOWN_GOOD 2>/dev/null | awk '/^Name:/ { found = 1; next } found && /^Address/ { sub(/^Address[^:]*:[ \\t]*/, ""); split(\$0, a, /[ \\t]/); print a[1]; exit }')
+  [ -z "\$original" ] || [ "\$original" = 0.0.0.0 ] || [ "\$original" = :: ]
+}
 case "\$1" in
   up)
     i=0
@@ -286,14 +312,11 @@ case "\$1" in
       good=\$(answer $DNS_KNOWN_GOOD)
       probe=\$(answer $DNS_PROBE_NAME)
       if [ -n "\$good" ] && [ "\$good" != 0.0.0.0 ] && [ "\$good" != :: ] && [ -z "\$probe" ]; then
-        ln -sfn $DNS_RESOLV "\$ROOT$RESOLV_CONF"
-        # ping resolves like frank (/etc/hosts first) and prints the address before sending.
-        if command -v ping >/dev/null 2>&1 && ping -c 1 -W 1 $DNS_FRANK_NAME 2>/dev/null | grep -q '^PING'; then
-          restore
-          echo "$DNS_FRANK_NAME still resolves through the system resolver (check /etc/hosts); /etc/resolv.conf left on the original resolver" >&2
-          exit 1
-        fi
-        exit 0
+        swap
+      fi
+      # Sixth try on, so a network still coming up gets its chance first.
+      if [ "\$i" -ge 5 ] && [ -z "\$probe" ] && [ "\$(answer $DNS_LOCAL_NAME)" = $DNS_LOCAL_ADDRESS ] && offline; then
+        swap
       fi
       i=\$((i + 1))
       sleep 1
@@ -341,12 +364,21 @@ known_good_resolves() {
 }
 
 # Through server $1 (or the system resolver): the known-good name resolves,
-# which proves the server answers and forwards, and the probe gets no address
-# at all (NXDOMAIN). Any address for the probe, 0.0.0.0 included, fails.
+# which proves the server answers and forwards (with DNS already failing before
+# the change, our own record proves only that it answers), and the probe gets no
+# address at all (NXDOMAIN). Any address for the probe, 0.0.0.0 included, fails.
 # Through the system resolver, frank's name must get no address either: it
 # reads /etc/hosts first, so an entry there would beat the NXDOMAIN.
+dns_server_answers() {
+  if [ "$DNS_NEED_UPSTREAM" = true ]; then
+    known_good_resolves "${1:-}"
+  else
+    [ "$(resolve_name "$DNS_LOCAL_NAME" "${1:-}")" = "$DNS_LOCAL_ADDRESS" ]
+  fi
+}
+
 dns_blackhole_answers() {
-  known_good_resolves "${1:-}" && [ -z "$(resolve_name "$DNS_PROBE_NAME" "${1:-}")" ] \
+  dns_server_answers "${1:-}" && [ -z "$(resolve_name "$DNS_PROBE_NAME" "${1:-}")" ] \
     && { [ -n "${1:-}" ] || [ -z "$(resolve_name "$DNS_FRANK_NAME")" ]; }
 }
 
@@ -354,6 +386,16 @@ dns_blackhole_verified() {
   local i
   for ((i = 0; i < DNS_VERIFY_ATTEMPTS; i++)); do
     dns_blackhole_answers "${1:-}" && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# A few tries, so one lost lookup is not read as "no DNS".
+dns_worked_before() {
+  local i
+  for ((i = 0; i < 3; i++)); do
+    known_good_resolves && return 0
     sleep 2
   done
   return 1
@@ -460,13 +502,11 @@ add_dns_block() {
     return 0
   fi
 
-  # Without a working baseline a failed check can't be told apart from a
-  # resolver that was already down, so start nothing.
-  if ! known_good_resolves; then
-    echo "Error: $DNS_KNOWN_GOOD does not resolve now, so the dnsmasq blackhole can't be verified." >&2
-    echo "  Left DNS unchanged; no name blocking. Retry when DNS works." >&2
-    remove_dns_layer
-    return 1
+  # Upstream resolution is required afterwards only if it worked before.
+  DNS_NEED_UPSTREAM=true
+  if ! dns_worked_before; then
+    DNS_NEED_UPSTREAM=false
+    echo "$DNS_KNOWN_GOOD does not resolve now (no internet?): checking dnsmasq with its own record instead."
   fi
 
   # Record where resolv.conf pointed so every path back can restore it.
@@ -489,10 +529,11 @@ add_dns_block() {
     fi
   fi
 
-  echo "Error: dnsmasq check failed ($DNS_PROBE_NAME must be NXDOMAIN, $DNS_FRANK_NAME must not resolve through the system resolver, and $DNS_KNOWN_GOOD must resolve)." >&2
+  echo "Error: dnsmasq check failed ($DNS_PROBE_NAME must be NXDOMAIN, $DNS_FRANK_NAME must not resolve through the system resolver, and $([ "$DNS_NEED_UPSTREAM" = true ] && echo "$DNS_KNOWN_GOOD must resolve" || echo "$DNS_LOCAL_NAME must be $DNS_LOCAL_ADDRESS"))." >&2
   echo "  Rolling back: restoring $RESOLV_CONF and stopping $DNS_UNIT..." >&2
   remove_dns_layer
-  wait_for_dns || true
+  # Nothing to wait for if DNS was already failing.
+  if [ "$DNS_NEED_UPSTREAM" = true ]; then wait_for_dns || true; fi
   echo "  No Eight Sleep name blocking in use." >&2
   return 1
 }

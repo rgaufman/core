@@ -83,6 +83,9 @@ if [ "$via_dnsmasq" = true ]; then
   # dnsmasq also serves /etc/hosts, ahead of its address= rules.
   hosted=$(hosts_lookup "$1")
   [ -n "$hosted" ] && answer "$1" "$hosted"
+  record=$(sed -n "s/^host-record=$1,//p" "$conf")
+  [ -n "$record" ] && answer "$1" "$record"
+  [ -f "$ROOT/forwarding-broken" ] && case "$1" in *8slp.net) ;; *) fail "$1" ;; esac
 fi
 case "$1" in
   *8slp.net)
@@ -278,12 +281,32 @@ describe('internet-control dns-block', () => {
     expect(result.stderr).toContain('github.com still does not resolve after 60s')
   })
 
-  it('starts nothing when DNS already fails, since the blackhole could not be verified', () => {
+  it('blocks names with no internet, proving dnsmasq with its own record', () => {
     writeFileSync(join(root, 'dns-down'), '')
     const result = run('dns-block')
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('its own record')
+    expect(readFileSync(sp('dnsmasq.conf'), 'utf8')).toContain('host-record=dns-check.sleepypod.internal,192.0.2.53\n')
+    expect(resolvTarget()).toBe(OUR_RESOLV)
+  })
+
+  it('rolls back with no internet when dnsmasq does not answer, without waiting for DNS', () => {
+    writeFileSync(join(root, 'dns-down'), '')
+    writeFileSync(join(root, 'dnsmasq-broken'), '')
+    const result = run('dns-block')
     expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('dns-check.sleepypod.internal must be 192.0.2.53')
+    expect(result.stderr).not.toContain('still does not resolve')
     expect(resolvTarget()).toBe(ORIGINAL_RESOLV)
-    expect(systemctlLog()).not.toMatch(/restart|enable/)
+    expect(existsSync(unitFile()) || existsSync(sp('dnsmasq.conf'))).toBe(false)
+  })
+
+  it('still rolls back when DNS worked before and dnsmasq answers but cannot forward', () => {
+    writeFileSync(join(root, 'forwarding-broken'), '')
+    const result = run('dns-block')
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('github.com must resolve')
+    expect(resolvTarget()).toBe(ORIGINAL_RESOLV)
     expect(existsSync(unitFile())).toBe(false)
   })
 
@@ -368,6 +391,23 @@ describe('sleepypod-dns watchdog hooks', () => {
     rmSync(join(root, 'dnsmasq-broken'))
     expect(hook('up').status).toBe(0)
     expect(resolvTarget()).toBe(OUR_RESOLV)
+  })
+
+  it('start hook repoints with no internet, so the block survives an offline reboot', () => {
+    run('dns-block')
+    hook('down')
+    writeFileSync(join(root, 'dns-down'), '')
+    const result = hook('up')
+    expect(result.status, result.stderr).toBe(0)
+    expect(resolvTarget()).toBe(OUR_RESOLV)
+  })
+
+  it('start hook refuses when the original resolver works but dnsmasq cannot forward', () => {
+    run('dns-block')
+    hook('down')
+    writeFileSync(join(root, 'forwarding-broken'), '')
+    expect(hook('up').status).not.toBe(0)
+    expect(resolvTarget()).toBe(ORIGINAL_RESOLV)
   })
 
   it('start hook refuses when the probe name gets any address', () => {
