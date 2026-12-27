@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseExpression } from 'cron-parser'
-import { ALARM_HOLD_AFTER_MIN, ALARM_WARMUP_MIN, alarmTemperatureTargets, alarmWarmupMinutes, recurringTarget, sessionTarget, type WeeklyTarget, type RecurringOccurrenceCache } from '../baseline'
+import { ALARM_HOLD_AFTER_MIN, ALARM_WARMUP_MIN, alarmTemperatureTargets, alarmWarmupMinutes, recurringTarget, scheduledSessionEnd, sessionTarget, type WeeklyTarget, type RecurringOccurrenceCache } from '../baseline'
 
 describe('current recurring target', () => {
   const rows: WeeklyTarget[] = [
@@ -104,6 +104,32 @@ describe('current recurring target', () => {
     expect(cache.get(key)).toBe(cached)
     expect(recurringTarget(rows, timezone, expiresAt, cache)).toMatchObject({ id: 'sun', startsAt: expiresAt })
     expect(cache.get(key)).not.toBe(cached)
+  })
+})
+
+describe('scheduledSessionEnd', () => {
+  const night = (dayOfWeek: 'sunday' | 'monday' | 'tuesday', endAction: 'turn_off' | 'maintain' = 'turn_off') =>
+    ({ dayOfWeek, onTime: '21:00', offTime: '07:00', endAction })
+  const at = (iso: string) => new Date(iso).getTime()
+  const rows = [night('sunday'), night('monday'), night('tuesday')] // 27-29 Sep 2026
+
+  it('ends an overnight session at the next morning\'s off time', () => {
+    expect(scheduledSessionEnd(rows, 'UTC', at('2026-09-28T04:30:00Z'))).toBe(at('2026-09-28T07:00:00Z'))
+    expect(scheduledSessionEnd(rows, 'UTC', at('2026-09-28T21:00:00Z'))).toBe(at('2026-09-29T07:00:00Z'))
+  })
+
+  it('uses the configured zone', () => {
+    expect(scheduledSessionEnd(rows, 'Australia/Sydney', at('2026-09-27T18:30:00Z'))).toBe(at('2026-09-27T21:00:00Z'))
+  })
+
+  it('is null in the daytime, without schedules, and when the temperature is maintained', () => {
+    expect(scheduledSessionEnd(rows, 'UTC', at('2026-09-28T12:00:00Z'))).toBeNull()
+    expect(scheduledSessionEnd([], 'UTC', at('2026-09-28T04:30:00Z'))).toBeNull()
+    expect(scheduledSessionEnd([night('sunday', 'maintain')], 'UTC', at('2026-09-28T04:30:00Z'))).toBeNull()
+  })
+
+  it('does not stretch a night to a power-off days away', () => {
+    expect(scheduledSessionEnd([night('tuesday')], 'UTC', at('2026-09-30T04:30:00Z'))).toBeNull()
   })
 })
 

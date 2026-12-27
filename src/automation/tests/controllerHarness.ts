@@ -37,6 +37,9 @@ export function engineFixture(deps: EngineFixtureDeps) {
     readHardwareDeadline: side => deadlines[side],
     writeHardwareDeadline: (side, deadline) => { deadlines[side] = deadline },
     isBlocked: deps.pumpStallShouldBlock,
+    sessionRemaining: () => null,
+    scheduledOffAt: () => null,
+    extendSession: async () => {},
     connect: () => deps.getHardware().connect(),
     apply: async (side, temp, duration) => {
       await deps.getHardware().setTemperature(side, temp, duration)

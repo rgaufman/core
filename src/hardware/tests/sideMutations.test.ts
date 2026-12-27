@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { _resetPumpRunEvidence, confirmPumpRun, hasConfirmedPumpRun, _resetFirmwareSynced, _resetMutationStamps, getLastSideMutationAt, hasFirmwareSynced } from '../sideMutations'
+import { _resetPumpRunEvidence, confirmPumpRun, hasConfirmedPumpRun, _resetFirmwareSynced, _resetMutationStamps, getLastSideMutationAt, hasFirmwareSynced, _resetSessionRemaining, getSessionRemaining } from '../sideMutations'
 
 afterEach(() => {
+  _resetSessionRemaining()
   _resetMutationStamps()
   _resetPumpRunEvidence()
   _resetFirmwareSynced()
@@ -28,6 +29,20 @@ it('shares route mutations with an independently loaded DAC-side module instance
 
   expect(getLastSideMutationAt('left')).toBe(Date.now())
   expect(getLastSideMutationAt('right')).toBe(0)
+})
+
+it('counts a reported session down across modules, and forgets it once stale', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(100_000)
+  expect(getSessionRemaining('left')).toBeNull()
+  vi.resetModules()
+  const monitor = await import('../sideMutations')
+  monitor.recordSessionRemaining('left', 3_000)
+  vi.setSystemTime(130_000)
+  expect(getSessionRemaining('left')).toBe(2_970)
+  expect(getSessionRemaining('right')).toBeNull()
+  vi.setSystemTime(161_000)
+  expect(getSessionRemaining('left')).toBeNull()
 })
 
 it('shares startup evidence across modules without depending on wall time', async () => {

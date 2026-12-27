@@ -199,6 +199,22 @@ export class HardwareClient {
   }
 
   /**
+   * Restarts a side's heating/cooling countdown without touching its level, so
+   * a level chosen on the cover survives.
+   *
+   * @param side - Which side of the pod ('left' or 'right')
+   * @param seconds - New countdown in seconds
+   * @throws {HardwareError} If hardware rejects the command
+   */
+  async extendSession(side: Side, seconds: number): Promise<void> {
+    const client = await this.ensureConnected()
+    const command = side === 'left'
+      ? HardwareCommand.LEFT_TEMP_DURATION
+      : HardwareCommand.RIGHT_TEMP_DURATION
+    await client.executeCommand(command, seconds.toString())
+  }
+
+  /**
    * Configures and activates the vibration alarm for a pod side.
    *
    * The alarm starts vibrating immediately upon successful execution. To schedule

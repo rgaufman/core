@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { withSideLock } from '@/src/hardware/sideLock'
 import type { Side } from '@/src/hardware/types'
-import { DEFAULT_HOLD_MS, TemperatureController, selectTemperatureRequest } from '../controller'
+import { DEFAULT_HOLD_MS, SESSION_RENEW_BEFORE_SEC, TemperatureController, selectTemperatureRequest } from '../controller'
 import type { TemperatureControllerDeps, TemperatureRequest, TemperatureSource } from '../controller'
 
 function request(source: TemperatureSource, temperature: number, overrides: Partial<TemperatureRequest> = {}): TemperatureRequest {
@@ -19,6 +19,10 @@ function harness() {
     if (!Number.isFinite(temperature)) throw new Error('Invalid target')
     powered[side] = true
   })
+  const session: Record<Side, { remaining: number | null, offAt: number | null }> = {
+    left: { remaining: null, offAt: null }, right: { remaining: null, offAt: null },
+  }
+  const extendSession = vi.fn<(side: Side, seconds: number) => Promise<void>>(async () => {})
   const deps: TemperatureControllerDeps = {
     now: () => now,
     withSideLock,
@@ -30,6 +34,9 @@ function harness() {
     readHardwareDeadline: side => deadlines[side],
     writeHardwareDeadline: (side, deadline) => { deadlines[side] = deadline },
     isBlocked: side => blocked[side],
+    sessionRemaining: side => session[side].remaining,
+    scheduledOffAt: side => session[side].offAt,
+    extendSession,
     connect: vi.fn(async () => {}),
     apply,
     powerOff: async (side) => {
@@ -38,7 +45,7 @@ function harness() {
     publish: vi.fn(),
   }
   return {
-    controller: new TemperatureController(deps), deps, holds, baselines, powered, blocked, apply,
+    controller: new TemperatureController(deps), deps, session, extendSession, holds, baselines, powered, blocked, apply,
     advance: (ms: number) => { now += ms },
   }
 }
@@ -63,6 +70,55 @@ describe('temperature arbitration', () => {
     for (const bad of [{ startsAt: 101 }, { expiresAt: 100 }, { temperature: NaN }, { temperature: 111 }, { temperature: 54 }]) {
       expect(selectTemperatureRequest([request('manual', 75, bad), baseline], 100)).toEqual(baseline)
     }
+  })
+
+  describe('renewing the firmware session of a scheduled night', () => {
+    const HOUR = 3_600_000
+
+    it('extends the countdown once, without re-sending the level', async () => {
+      const h = harness()
+      await h.controller.reconcile('left')
+      h.session.left = { remaining: SESSION_RENEW_BEFORE_SEC, offAt: 1_000 + 3 * HOUR }
+      await h.controller.reconcile('left')
+      await h.controller.reconcile('left') // the status frame still shows the old countdown
+      expect(h.extendSession).toHaveBeenCalledExactlyOnceWith('left', 28_800)
+      expect(h.apply).toHaveBeenCalledTimes(1)
+    })
+
+    it('tries again when the countdown did not move', async () => {
+      const h = harness()
+      h.session.left = { remaining: 600, offAt: 1_000 + 3 * HOUR }
+      await h.controller.reconcile('left')
+      h.advance(60_000)
+      await h.controller.reconcile('left')
+      expect(h.extendSession).toHaveBeenCalledTimes(2)
+    })
+
+    it.each([
+      ['plenty of time is left', { remaining: SESSION_RENEW_BEFORE_SEC + 1, offAt: 1_000 + 9 * HOUR }],
+      ['the session outlasts the night', { remaining: 1_800, offAt: 1_000 + 1_800_000 }],
+      ['no scheduled night is running', { remaining: 1_800, offAt: null }],
+      ['the countdown is unknown', { remaining: null, offAt: 1_000 + 3 * HOUR }],
+      ['the session has already ended', { remaining: 0, offAt: 1_000 + 3 * HOUR }],
+    ])('leaves the countdown alone when %s', async (_, session) => {
+      const h = harness()
+      h.session.left = session
+      await h.controller.reconcile('left')
+      expect(h.extendSession).not.toHaveBeenCalled()
+    })
+
+    it('never extends a side that is off, blocked, or on an explicit duration', async () => {
+      const h = harness()
+      h.session.left = h.session.right = { remaining: 600, offAt: 1_000 + 3 * HOUR }
+      h.powered.left = false
+      h.blocked.right = true
+      await h.controller.reconcile('left')
+      await h.controller.reconcile('right')
+      h.powered.left = true
+      await h.controller.setManual('left', 75, DEFAULT_HOLD_MS, 600)
+      await h.controller.reconcile('left')
+      expect(h.extendSession).not.toHaveBeenCalled()
+    })
   })
 
   it('publishes ownership changes without repeating unchanged periodic status', async () => {

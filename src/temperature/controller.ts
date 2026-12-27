@@ -1,4 +1,4 @@
-import { MAX_TEMP, MIN_TEMP, type Side } from '@/src/hardware/types'
+import { DEFAULT_HEATING_DURATION, MAX_TEMP, MIN_TEMP, type Side } from '@/src/hardware/types'
 
 export class TemperatureBlockedError extends Error {
   constructor() {
@@ -9,6 +9,10 @@ export class TemperatureBlockedError extends Error {
 
 export const DEFAULT_HOLD_MS = 30 * 60_000
 export const MAX_HOLD_MS = 24 * 60 * 60_000
+/** Renew a scheduled night's firmware session once this little of it is left. */
+export const SESSION_RENEW_BEFORE_SEC = 60 * 60
+/** Wait for a status frame to show the new countdown before renewing again. */
+const SESSION_RENEW_RETRY_MS = 60_000
 
 export type TemperatureSource = 'manual' | 'run-once' | 'autopilot' | 'schedule'
 
@@ -46,6 +50,12 @@ export interface TemperatureControllerDeps {
   readHardwareDeadline: (side: Side) => number | null
   writeHardwareDeadline: (side: Side, deadline: number | null) => void
   isBlocked: (side: Side) => boolean
+  /** Seconds left on the firmware's own countdown, or null when unknown. */
+  sessionRemaining: (side: Side) => number | null
+  /** When the scheduled night in progress powers off, or null outside one. */
+  scheduledOffAt: (side: Side, now: number) => number | null
+  /** Restart the firmware countdown without changing the level. */
+  extendSession: (side: Side, durationSec: number) => Promise<void>
   /** Must connect before returning; selection and safety are rechecked afterward. */
   connect: () => Promise<void>
   /** Hardware write + state mirror; the caller already owns the side lock. */
@@ -91,6 +101,8 @@ export class TemperatureController {
   private applied: Record<Side, number | null> = { left: null, right: null }
 
   private appliedDeadline: Record<Side, number | null> = { left: null, right: null }
+
+  private renewedAt: Record<Side, number | null> = { left: null, right: null }
 
   private published: Partial<Record<Side, string>> = {}
 
@@ -321,6 +333,27 @@ export class TemperatureController {
     return Math.max(0, Math.min(duration, this.remainingDuration(side, null) ?? duration))
   }
 
+  /**
+   * The firmware ends every session eight hours after the last command, and a
+   * target is only re-sent when it changes. A schedule that holds one
+   * temperature would therefore go off mid-night. Renew only the countdown, and
+   * only inside a scheduled night that outlasts it: an explicit duration, or a
+   * side switched on outside the schedule, keeps its limit.
+   */
+  private async renewSessionLocked(side: Side, selected: TemperatureRequest | null, isCurrent: () => boolean): Promise<void> {
+    const now = this.deps.now()
+    const remaining = this.deps.sessionRemaining(side)
+    if (remaining === null || remaining <= 0 || remaining > SESSION_RENEW_BEFORE_SEC) return
+    if (this.renewedAt[side] !== null && now - this.renewedAt[side] < SESSION_RENEW_RETRY_MS) return
+    if (!this.isPowered(side) || this.deps.isBlocked(side) || this.hardwareDeadline(side, selected) !== null) return
+    const offAt = this.deps.scheduledOffAt(side, now)
+    if (offAt === null || offAt <= now + remaining * 1_000) return
+    await this.deps.connect()
+    if (!isCurrent() || !this.isPowered(side) || this.deps.isBlocked(side)) return
+    await this.deps.extendSession(side, DEFAULT_HEATING_DURATION)
+    this.renewedAt[side] = now
+  }
+
   async reconcileLocked(side: Side, force = false, isCurrent: () => boolean = () => true): Promise<TemperatureControlStatus> {
     if (!isCurrent()) return this.status(side)
     const now = this.deps.now()
@@ -381,6 +414,7 @@ export class TemperatureController {
         this.appliedDeadline[side] = this.hardwareDeadline(side, selected)
       }
     }
+    await this.renewSessionLocked(side, selected, isCurrent)
     if (this.deps.isBlocked(side) || !this.isPowered(side)) this.applied[side] = null
     const status = this.status(side)
     this.publishStatus(side, status)

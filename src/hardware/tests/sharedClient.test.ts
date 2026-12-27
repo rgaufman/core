@@ -114,6 +114,17 @@ describe('sharedClient command boundaries', () => {
     ])
   })
 
+  it('extends a session by its countdown alone, and reports a refusal', async () => {
+    const c = await client()
+
+    await c.extendSession('left', 28_800)
+    await c.extendSession('right', 3_600)
+    expect(sendCommandMock.mock.calls).toEqual([['9', '28800'], ['10', '3600']])
+
+    sendCommandMock.mockResolvedValueOnce('ERROR')
+    await expect(c.extendSession('left', 28_800)).rejects.toThrow('Failed to extend session')
+  })
+
   it('rejects values immediately outside both temperature limits', async () => {
     const c = await client()
 

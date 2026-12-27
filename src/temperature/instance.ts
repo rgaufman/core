@@ -4,13 +4,13 @@ import { db, sqlite } from '@/src/db'
 import { deviceState, temperatureHolds } from '@/src/db/schema'
 import { getSharedHardwareClient } from '@/src/hardware/dacMonitor.instance'
 import { markSideMutated } from '@/src/hardware/deviceStateSync'
-import { hasFirmwareSynced } from '@/src/hardware/sideMutations'
+import { getSessionRemaining, hasFirmwareSynced } from '@/src/hardware/sideMutations'
 import { shouldBlock } from '@/src/hardware/pumpStallGuard'
 import { withSideLock } from '@/src/hardware/sideLock'
 import { fahrenheitToLevel, MAX_TEMP, MIN_TEMP, type Side } from '@/src/hardware/types'
 import { activeSleeperSides, scheduleSourceSide, type BedConfiguration } from '@/src/lib/singleSleeper'
 import { broadcastMutationStatus } from '@/src/streaming/broadcastMutationStatus'
-import { alarmTemperatureTargets, recurringTarget, sessionTarget, type AlarmOccurrenceCache, type RecurringOccurrenceCache, type WeeklyTarget } from './baseline'
+import { alarmTemperatureTargets, recurringTarget, scheduledSessionEnd, sessionTarget, type AlarmOccurrenceCache, type PowerWindowRow, type RecurringOccurrenceCache, type WeeklyTarget } from './baseline'
 import { TemperatureController, type TemperatureRequest } from './controller'
 
 const invalidSessions: Record<Side, Map<number, string>> = { left: new Map(), right: new Map() }
@@ -49,13 +49,25 @@ function statement(sql: string): Statement {
 interface WeeklyRow { id: number, dayOfWeek: WeeklyTarget['dayOfWeek'], time: string, temperature: number }
 interface SessionRow { id: number, setPoints: string, startedAt: number, expiresAt: number }
 
-function readBaseline(side: Side, now: number): TemperatureRequest[] {
+/** The timezone, and the side whose schedules drive `side` (null when none do). */
+function readScheduleOwner(side: Side) {
   const settings = statement('select timezone, bed_mode as bedMode, unused_zone_mode as unusedZoneMode from device_settings').get() as ({ timezone: string | null } & BedConfiguration) | undefined
   const timezone = settings?.timezone || 'America/Los_Angeles'
   const away = Object.fromEntries((statement('select side, away_mode as awayMode from side_settings').all() as { side: Side, awayMode: number }[])
     .map(r => [r.side, { awayMode: r.awayMode }]))
   const modes = { ...away, ...settings }
-  const source = scheduleSourceSide(side, modes)
+  return { timezone, modes, source: scheduleSourceSide(side, modes) }
+}
+
+function readScheduledOffAt(side: Side, now: number): number | null {
+  const { timezone, source } = readScheduleOwner(side)
+  if (!source) return null
+  const rows = statement('select day_of_week as dayOfWeek, on_time as onTime, off_time as offTime, end_action as endAction from power_schedules where side = ? and enabled = 1').all(source) as PowerWindowRow[]
+  return scheduledSessionEnd(rows, timezone, now)
+}
+
+function readBaseline(side: Side, now: number): TemperatureRequest[] {
+  const { timezone, modes, source } = readScheduleOwner(side)
   const requests: TemperatureRequest[] = []
   if (source) {
     const alarms = statement('select id, day_of_week as dayOfWeek, time, alarm_temperature as temperature, wake_window as wakeWindow, duration from alarm_schedules where side = ? and enabled = 1').all(source) as (WeeklyRow & { wakeWindow: number, duration: number })[]
@@ -154,6 +166,9 @@ export function getTemperatureController(): TemperatureController {
         db.insert(deviceState).values({ side, hardwareDeadline }).onConflictDoUpdate({ target: deviceState.side, set: { hardwareDeadline } }).run()
       },
       isBlocked: shouldBlock,
+      sessionRemaining: getSessionRemaining,
+      scheduledOffAt: readScheduledOffAt,
+      extendSession: (side, durationSec) => getSharedHardwareClient().extendSession(side, durationSec),
       connect: () => getSharedHardwareClient().connect(),
       apply: async (side, temperature, durationSec) => {
         markSideMutated(side)

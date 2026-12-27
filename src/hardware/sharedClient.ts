@@ -84,6 +84,14 @@ class DacHardwareClient {
     if (level !== 0 && seconds > 0) confirmPumpRun(side)
   }
 
+  async extendSession(side: Side, seconds: number): Promise<void> {
+    const command = side === 'left'
+      ? HardwareCommand.LEFT_TEMP_DURATION
+      : HardwareCommand.RIGHT_TEMP_DURATION
+    const response = parseSimpleResponse(await sendCommand(command, seconds.toString()))
+    if (!response.success) throw new HardwareError(`Failed to extend session: ${response.message}`)
+  }
+
   async setAlarm(side: Side, config: AlarmConfig): Promise<void> {
     if (config.vibrationIntensity < 1 || config.vibrationIntensity > 100) {
       throw new HardwareError('Vibration intensity must be between 1 and 100')

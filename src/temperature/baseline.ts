@@ -47,6 +47,33 @@ export function recurringTarget(rows: WeeklyTarget[], timezone: string, now: num
   return latest
 }
 
+export interface PowerWindowRow {
+  dayOfWeek: DayOfWeek
+  onTime: string
+  offTime: string
+  endAction: 'turn_off' | 'maintain'
+}
+
+/**
+ * When the scheduled night in progress ends, or null outside one. Each row's
+ * on and off jobs fire on the row's own weekday, so an overnight session ends
+ * at the next off time of any row. A power-off over a day away belongs to
+ * another night: treat it as no end, and leave the firmware's limit alone.
+ */
+export function scheduledSessionEnd(rows: PowerWindowRow[], timezone: string, now: number): number | null {
+  const zone = weeklyZone(now, timezone)
+  const window = (dayOfWeek: DayOfWeek, time: string) => {
+    const [hour, minute] = time.split(':').map(Number)
+    return weeklyWindow(zone, DAYS_OF_WEEK.indexOf(dayOfWeek), hour, minute, now)
+  }
+  const offs = rows.filter(row => row.endAction === 'turn_off').map(row => window(row.dayOfWeek, row.offTime))
+  if (!offs.length) return null
+  const lastOn = Math.max(...rows.map(row => window(row.dayOfWeek, row.onTime).startsAt))
+  const lastOff = Math.max(...offs.map(off => off.startsAt))
+  const nextOff = Math.min(...offs.map(off => off.expiresAt))
+  return lastOn > lastOff && nextOff - now <= 24 * 60 * 60_000 ? nextOff : null
+}
+
 /** Minutes before an alarm its temperature takes over, so the bed is there by wake time. */
 export const ALARM_WARMUP_MIN = 30
 /** Minutes the alarm temperature holds after the alarm stops vibrating (covers a snooze or two). */

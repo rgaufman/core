@@ -58,6 +58,32 @@ export function _resetFirmwareSynced(): void {
   G[SYNC_KEY] = false
 }
 
+// The firmware's own session countdown, as last reported. Read by the
+// temperature controller to renew a scheduled night before it lapses.
+const SESSION_KEY = '__sp_session_remaining__'
+const SESSION_FRESH_MS = 60_000
+
+/** Record the countdown (seconds) a status frame reported for a side. */
+export function recordSessionRemaining(side: Side, seconds: number): void {
+  const reports = (G[SESSION_KEY] ?? {}) as Partial<Record<Side, { seconds: number, at: number }>>
+  reports[side] = { seconds, at: Date.now() }
+  G[SESSION_KEY] = reports
+}
+
+/** Seconds left in the side's firmware session, or null without a recent report. */
+export function getSessionRemaining(side: Side): number | null {
+  const report = (G[SESSION_KEY] as Partial<Record<Side, { seconds: number, at: number }>> | undefined)?.[side]
+  if (!report) return null
+  const age = Date.now() - report.at
+  if (age < 0 || age > SESSION_FRESH_MS) return null
+  return Math.max(0, report.seconds - age / 1000)
+}
+
+/** @internal — for tests only */
+export function _resetSessionRemaining(): void {
+  G[SESSION_KEY] = undefined
+}
+
 // Startup evidence is process-local, never restored from device_state. Frame
 // consumers snapshot it at receipt so queued frames cannot arm retroactively.
 // No wall-clock comparison: NTP corrections must not revoke valid evidence.

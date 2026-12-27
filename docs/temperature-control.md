@@ -79,6 +79,14 @@ using the existing debounce. Display the hold expiry and offer an explicit
 Resume action; no client-side scheduling or later reconnect is required. Upgrade
 core before sending the new optional field to an older strict-validation API.
 
+## Firmware session length
+
+The firmware ends a session eight hours after the last command. During a
+scheduled night that runs longer, the controller restarts only that countdown in
+its last hour, so a schedule holding one temperature stays on until its off time
+and a level chosen on the cover is kept. An explicit duration, or a side switched
+on outside its schedule, keeps the firmware's limit.
+
 ## Resume, power, and alarms
 
 Schedule and run-once clocks continue during a hold. On expiry or Resume, core

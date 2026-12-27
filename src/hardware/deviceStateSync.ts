@@ -6,7 +6,7 @@ import { onFrame as pumpStallOnFrame } from './pumpStallGuard'
 import { DEFAULT_HEATING_DURATION } from './types'
 import { isPrimingRequested } from './primeNotification'
 import type { DeviceStatus, Side } from './types'
-import { confirmPumpRun, hasConfirmedPumpRun, getLastSideMutationAt, markFirmwareSynced } from './sideMutations'
+import { confirmPumpRun, hasConfirmedPumpRun, getLastSideMutationAt, markFirmwareSynced, recordSessionRemaining } from './sideMutations'
 
 export { markSideMutated, _resetMutationStamps, hasFirmwareSynced, _resetFirmwareSynced } from './sideMutations'
 
@@ -146,6 +146,7 @@ export class DeviceStateSync {
     // A retained target with heatTime=0 is ambiguous after a reboot. A
     // positive live countdown, unlike the persisted DB row, proves a session.
     if (status.targetLevel !== 0 && status.heatingDuration > 0) confirmPumpRun(side)
+    recordSessionRemaining(side, status.heatingDuration)
     const previous = this.lastSideStatus[side]
     const session = this.observedSession[side]
     const mutationAt = getLastSideMutationAt(side)
