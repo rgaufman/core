@@ -26,6 +26,7 @@
  * On top of `occupied`, `classification` separates a person from a light load
  * (a pet, a laptop, a folded duvet). A person spans head, torso and legs, so
  * at least two of the three capSense2 zones deviate; a pet concentrates on one.
+ * A sleeper can load a single zone too, so zones alone don't settle it.
  * Human-range vitals from the piezo processor upgrade an ambiguous load to a
  * person but never make an empty side occupied (the other sleeper's heartbeat
  * reaches both piezo sensors), and never downgrade one — vitals drop out whenever the sleeper moves,
@@ -48,9 +49,12 @@ const CAPSENSE_STALE_MS = 30_000
  *  missing a `ref.mean` field (older profiles). Matches the documented
  *  capSense2 reference baseline. */
 const REF_NOMINAL = 1.16
-/** Latest vitals row older than this is treated as absent (matches the
- *  automation engine's VITALS_FRESH_MS). */
+/** Vitals rows older than this are ignored (matches the automation engine's
+ *  VITALS_FRESH_MS). The median over the window is judged, so one stray
+ *  reading can't turn a sleeper into a pet or a pet into a person. */
 const VITALS_WINDOW_MS = 5 * 60_000
+/** Rows to fetch: the processor writes about one a minute. */
+const VITALS_MAX_ROWS = 10
 /** Resting human ranges. Outside them (or absent) is "no evidence", not "pet". */
 const HUMAN_HR_MIN = 40
 const HUMAN_HR_MAX = 110
@@ -87,8 +91,9 @@ export interface LevelSignal {
 export interface VitalsSignal {
   heartRate: number | null
   breathingRate: number | null
-  /** True when a fresh reading sits in resting human range, false when a fresh
-   *  reading is outside it, null when there is no fresh reading. */
+  /** True when the recent median heart rate sits in resting human range (the
+   *  breathing rate decides only when there is no heart rate), false when it is
+   *  outside it, null when there is no fresh reading. */
   humanRange: boolean | null
 }
 
@@ -157,25 +162,37 @@ export function classify(occupied: boolean, level: LevelSignal, vitalsSignal: Vi
   return 'person'
 }
 
+/** Middle value of the readings present, or null when there are none. */
+function median(values: (number | null)[]): number | null {
+  const sorted = values.filter(v => v !== null).sort((a, b) => a - b)
+  if (sorted.length === 0) return null
+  return (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2
+}
+
 function readVitalsSignal(side: Side): VitalsSignal {
   const absent: VitalsSignal = { heartRate: null, breathingRate: null, humanRange: null }
   try {
-    const [row] = biometricsDb
+    const fresh = biometricsDb
       .select({ timestamp: vitals.timestamp, heartRate: vitals.heartRate, breathingRate: vitals.breathingRate })
       .from(vitals)
       .where(eq(vitals.side, side))
       .orderBy(desc(vitals.timestamp))
-      .limit(1)
+      .limit(VITALS_MAX_ROWS)
       .all()
-    if (!row) return absent
-    const ts = row.timestamp instanceof Date ? row.timestamp.getTime() : Number(row.timestamp) * 1000
-    if (Date.now() - ts > VITALS_WINDOW_MS) return absent
-    const heartRate = row.heartRate ?? null
-    const breathingRate = row.breathingRate ?? null
-    if (heartRate === null && breathingRate === null) return absent
-    const hrHuman = heartRate === null ? true : heartRate >= HUMAN_HR_MIN && heartRate <= HUMAN_HR_MAX
-    const brHuman = breathingRate === null ? true : breathingRate >= HUMAN_BR_MIN && breathingRate <= HUMAN_BR_MAX
-    return { heartRate, breathingRate, humanRange: hrHuman && brHuman }
+      .filter((row) => {
+        const ts = row.timestamp instanceof Date ? row.timestamp.getTime() : Number(row.timestamp) * 1000
+        return Date.now() - ts <= VITALS_WINDOW_MS && (row.heartRate != null || row.breathingRate != null)
+      })
+    if (fresh.length === 0) return absent
+    const heartRate = median(fresh.map(row => row.heartRate))
+    const breathingRate = median(fresh.map(row => row.breathingRate))
+    // Breathing is the noisier reading: a sleeper with a steady resting heart
+    // rate can read just over HUMAN_BR_MAX for many minutes. It decides only
+    // when there is no heart rate to go on.
+    const humanRange = heartRate !== null
+      ? heartRate >= HUMAN_HR_MIN && heartRate <= HUMAN_HR_MAX
+      : breathingRate !== null && breathingRate >= HUMAN_BR_MIN && breathingRate <= HUMAN_BR_MAX
+    return { heartRate: fresh[0].heartRate ?? null, breathingRate: fresh[0].breathingRate ?? null, humanRange }
   }
   catch {
     return absent

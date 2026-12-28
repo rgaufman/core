@@ -547,6 +547,52 @@ describe('getOccupancy — classification', () => {
     expect(getOccupancy('left').vitals.humanRange).toBe(false)
   })
 
+  describe('a load on one zone, judged on the last five minutes of vitals', () => {
+    // Newest first, one row a minute, as the query returns them.
+    const perMinute = (readings: [number | null, number | null][]) => readings.map(([heartRate, breathingRate], i) =>
+      ({ timestamp: new Date(FIXED_NOW - i * 60_000), heartRate, breathingRate }))
+
+    beforeEach(() => {
+      snapshot = makeFrame('left', PET_FRAME)
+    })
+
+    it('keeps a sleeper with a resting heart rate a person when breathing reads high', () => {
+      vitalsRows = perMinute([[60, 25], [61, 24], [60, 26]])
+      const r = getOccupancy('left')
+      expect(r.level.zones).toBe(1)
+      expect(r.classification).toBe('person')
+    })
+
+    it('keeps the sleeper a person through a minute without a heart rate', () => {
+      vitalsRows = perMinute([[null, 25], [60, 24], [61, 26]])
+      expect(getOccupancy('left').classification).toBe('person')
+    })
+
+    it('keeps the sleeper a person through one stray heart rate', () => {
+      vitalsRows = perMinute([[170, 14], [60, 14], [61, 14]])
+      expect(getOccupancy('left').classification).toBe('person')
+    })
+
+    it('does not take a pet for a person on one stray heart rate', () => {
+      vitalsRows = perMinute([[80, 20], [170, 20], [165, 20]])
+      expect(getOccupancy('left').classification).toBe('light')
+    })
+
+    it('reports the newest reading, not the median', () => {
+      vitalsRows = perMinute([[58, 13], [70, 16], [72, 17]])
+      expect(getOccupancy('left').vitals).toEqual({ heartRate: 58, breathingRate: 13, humanRange: true })
+    })
+
+    it('leaves readings older than five minutes out of the median', () => {
+      vitalsRows = [
+        { timestamp: new Date(FIXED_NOW), heartRate: 170, breathingRate: 20 },
+        { timestamp: new Date(FIXED_NOW - 6 * 60_000), heartRate: 60, breathingRate: 14 },
+        { timestamp: new Date(FIXED_NOW - 7 * 60_000), heartRate: 60, breathingRate: 14 },
+      ]
+      expect(getOccupancy('left').classification).toBe('light')
+    })
+  })
+
   it('classifies movement-only occupancy as a person when the level signal is unavailable', () => {
     movementRows = [{ peak: 350 }]
     snapshot = null

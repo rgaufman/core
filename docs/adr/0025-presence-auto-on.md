@@ -35,6 +35,10 @@ automation engine (a rule), or both.
 
    Vitals only ever upgrade to `person`. They drop out whenever the sleeper
    moves, so a missing or odd reading must never demote a person.
+   The verdict uses the median over the 5 minutes, and the heart rate decides
+   when there is one: a sleeper loading a single zone was read as `light`, and
+   so as empty by auto-off, whenever the noisier breathing rate read just over
+   its limit.
    `occupied` and `available` keep their meaning for HomeKit and the API.
 
 2. **Auto-off treats `light` as empty** when the level signal is evaluable.
